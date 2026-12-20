@@ -1,0 +1,401 @@
+# WAink 扫车 App — 设计方案 v0.2
+
+> v0.2：加入多厂商（Anthropic / OpenAI / Gemini / DeepSeek）、API Key 入口、模型切换与弃用模型自动下线。
+
+> 自用的 GTA6 风格 WAiNK 扫车 app。拍一辆真车 → AI 识别 → 弹出游戏风格的车辆卡片 → 收进图鉴。
+> 状态：设计阶段，尚未写代码。日期：2026-12-20
+
+---
+
+## 1. 目标与范围
+
+**MVP 要做的**
+- 相机取景扫车，带扫描动画和震动反馈
+- AI 识别车型（品牌 / 型号 / 年代 / 车身类型 / 颜色）
+- 生成 WAiNK 风格的车辆卡片（估价、安保、追踪器等字段）
+- 图鉴：扫过的车按车型去重收集，显示进度和稀有度
+- 全部数据存在手机本地
+
+**MVP 不做的**
+- 账号、云同步、好友排行
+- 地图 / 扫车地点记录（预留字段，后续再做）
+- 上架应用商店（自用，用 Expo Go 或开发版安装）
+
+---
+
+## 2. 技术栈
+
+| 部分 | 选型 | 说明 |
+|---|---|---|
+| 框架 | **Expo（React Native）+ TypeScript** | 一套代码，Android / iOS 都能跑；Windows 上开发，手机装 Expo Go 扫码预览 |
+| 路由 | expo-router | 文件路由，Tab + Modal |
+| 相机 | expo-camera | 取景 + 拍照 |
+| 图片处理 | expo-image-manipulator | 拍完压缩到长边 1024px、JPEG 0.7，省流量省钱 |
+| 动画 | react-native-reanimated | 扫描线、卡片翻出、数字滚动 |
+| 震动 | expo-haptics | 扫描开始 / 识别成功 / 新车入库 |
+| 本地数据库 | expo-sqlite | 图鉴记录 |
+| 照片存储 | expo-file-system | 存在 app 私有目录 |
+| 密钥存储 | expo-secure-store | 每家厂商一个 API Key，分开存 |
+| AI 识别 | 多厂商适配层：Anthropic / OpenAI / Google Gemini / DeepSeek | 见第 7 节 |
+| 数据校验 | zod | 不管哪家模型返回，都按同一个 schema 校验 |
+
+**为什么不用后端**：自用，API Key 只在自己手机上，在设置页填入、存进 SecureStore。省掉服务器。以后要给朋友用再加一个代理层（比如 Cloudflare Worker）把 Key 藏起来。
+
+---
+
+## 3. 核心流程
+
+```
+打开 App ──▶ 扫描页（相机取景，中间有瞄准框）
+              │
+              │ 按下扫描键（或长按）
+              ▼
+          拍照 + 压缩 ──▶ 播放扫描动画（扫描线 + "SCANNING..."）
+              │
+              ▼
+          调用 Claude 识别（约 3–8 秒）
+              │
+      ┌───────┼──────────────┐
+      ▼       ▼              ▼
+   不是车   识别成功       置信度低
+   提示重拍    │          卡片上标 "UNVERIFIED"，可手动改车型
+              ▼
+          弹出车辆卡片（从底部滑出，数字滚动）
+              │
+      ┌───────┴────────┐
+      ▼                ▼
+   新车型           已收集过
+   "NEW!" + 强震动   显示 "已收集 ×N"，更新最近一次照片
+              │
+              ▼
+          写入图鉴（SQLite + 照片文件）
+```
+
+---
+
+## 4. 页面设计
+
+底部 3 个 Tab：**扫描 / 图鉴 / 设置**。
+
+### 4.1 扫描页（默认首页）
+- 全屏相机画面
+- 中间四角瞄准框，对准车辆时框轻微呼吸
+- 顶部：WAink logo + 今日扫描数
+- 底部：大圆形扫描按钮（点按拍照）、左下角最近一张缩略图（点进去看卡片）
+- 扫描中：绿色 / 霓虹扫描线从上往下扫过画面，"SCANNING..."文字闪烁，按钮变成进度环
+
+### 4.2 车辆卡片（Modal，从底部滑出）
+```
+┌──────────────────────────────┐
+│  [车辆照片]                    │
+│                    ★ RARE     │
+├──────────────────────────────┤
+│  PORSCHE 911 CARRERA          │
+│  2019–2024 · Coupe · 白色     │
+├──────────────────────────────┤
+│  ACCESS      LOCKED           │
+│  SECURITY    ■■■■□  ADVANCED  │
+│  TRACKER     DETECTED         │
+│  SELL VALUE  $68,500          │
+│  REGISTER    $2,740           │
+├──────────────────────────────┤
+│  速度 ■■■■■□  加速 ■■■■■■     │
+│  操控 ■■■■■□  刹车 ■■■■□□     │
+├──────────────────────────────┤
+│   [ 保存到图鉴 ]   [ 重扫 ]    │
+└──────────────────────────────┘
+```
+- 首次收集：右上角 "NEW!" 标签 + 卡片边框发光
+- 数值从 0 滚动到目标值（0.6 秒）
+
+### 4.3 图鉴页
+- 顶部进度条：`已收集 37 / ∞` 与稀有度分布（普通 / 少见 / 稀有 / 史诗 / 传说）
+- 筛选：品牌、车身类型、稀有度；排序：最近扫描 / 估价 / 稀有度
+- 网格展示（2 列），每格：照片缩略图 + 车型名 + 稀有度色条
+- 点进去 = 车辆详情页（大卡片 + 历次扫描照片列表 + 首次扫描时间）
+
+### 4.4 设置页
+
+**① 识别引擎**（最上面）
+```
+┌──────────────────────────────────┐
+│ 识别引擎                          │
+│ [Anthropic][OpenAI][Gemini][DeepSeek]  ← 厂商切换（没填 Key 的置灰）
+│                                  │
+│ 模型                         ⟳ 刷新│
+│ ● claude-opus-5-5     推荐 · 看图 ✓│
+│ ○ claude-sonnet-5-5        看图 ✓ │
+│ ○ xxx-old-model   ⚠ 2027-03-01 停用│
+│ ○ xxx-new-model         未验证看图 │
+│ 模型列表更新于 10 分钟前            │
+└──────────────────────────────────┘
+```
+- 厂商切换：分段按钮，没配置 Key 的厂商点了会跳到下面的 Key 输入
+- 模型列表：动态拉取（见 7.4），每个模型带标签：推荐 / 看图 ✓ / 未验证看图 / ⚠ 即将停用（带日期）
+- 已停用（retired）的模型**不显示**；即将停用的显示但标黄，并提示"建议换成 xxx"
+
+**② API Keys**
+```
+Anthropic   sk-ant-••••••••3f2a   [测试] [删除]
+OpenAI      未设置                 [添加]
+Gemini      AIza••••••••Q9c       [测试] [删除]
+DeepSeek    未设置                 [添加]
+```
+- 点"添加"弹出输入框，支持粘贴；保存后只显示首尾几位
+- "测试"= 拉一次该厂商的模型列表，成功显示 ✓ 和可用视觉模型数量，失败显示原因（Key 无效 / 网络不通 / 额度不足）
+- 每家可选填 **自定义 Base URL**（高级选项，折叠），方便走代理或中转
+
+**③ 其他**
+- 货币显示：$（游戏风）/ ¥
+- 扫描音效、震动开关
+- 导出 / 清空图鉴
+
+---
+
+## 5. 视觉风格
+
+参照 GTA6 的 Vice City 霓虹氛围（自用，可以贴近游戏）。
+
+| 项目 | 规范 |
+|---|---|
+| 背景 | 近黑 `#0B0B10`，卡片 `#15151D` |
+| 主强调色 | 霓虹粉 `#FF2E88` |
+| 次强调色 | 日落橙 `#FF8A3D`、青绿 `#2EE6D6` |
+| 扫描线 / 成功 | 荧光绿 `#3DFF8A` |
+| 字体 | 标题用窄体粗字（如 Oswald / Bebas Neue），字段名全大写、加字距；数字用等宽字体 |
+| 稀有度颜色 | 普通 灰 `#9AA0A6` · 少见 绿 `#3DFF8A` · 稀有 蓝 `#3D8BFF` · 史诗 紫 `#B03DFF` · 传说 金 `#FFC53D` |
+| 动效 | 卡片弹簧滑出；扫描线循环；新车入库时粒子 / 光晕 |
+| 震动 | 开始扫描 light，识别成功 medium，新车入库 success 通知震动 |
+
+---
+
+## 6. 卡片字段规则
+
+现实里查不到一辆车有没有锁、有没有装追踪器，所以这些字段做成 **"按车型推断 + 稳定随机"** 的趣味值：同一型号每次扫出来数值一致，看起来很真实。
+
+| 字段 | 来源 | 规则 |
+|---|---|---|
+| 品牌 / 型号 / 代际 / 车身 / 颜色 | AI 识别 | 直接来自返回结果 |
+| SELL VALUE（估价） | AI 估算 | 该车型二手市场的大致价格（美元） |
+| COST TO REGISTER（上牌费） | 计算 | 估价 × 4%，取整到 10 |
+| SECURITY（安保等级 1–5） | AI 推断 | 根据品牌定位和原厂防盗配置估计：经济车 1–2，主流 2–3，豪华 4，超跑 5 |
+| TRACKER（追踪器） | 计算 | 安保 ≥ 4 时显示 DETECTED，否则按车型哈希值有 20% 概率出现 |
+| ACCESS（车门状态） | 随机 | 每次扫描随机：LOCKED 85% / UNLOCKED 15%，纯氛围 |
+| 性能条（速度 / 加速 / 操控 / 刹车） | AI 推断 | 1–10 分，按该车型真实性能相对打分 |
+| 稀有度 | 计算 | 按估价分档：<$15k 普通 · <$40k 少见 · <$90k 稀有 · <$250k 史诗 · ≥$250k 传说；另外 AI 标记为"经典车 / 限量车"的自动升一档 |
+
+"稳定随机" = 用 `品牌+型号` 做哈希当随机种子，保证同一车型结果一致。
+
+---
+
+## 7. AI 识别（多厂商）
+
+### 7.1 适配层设计
+所有厂商实现同一个接口，app 其他部分只认这个接口，不关心背后是哪家：
+
+```ts
+type ProviderId = 'anthropic' | 'openai' | 'gemini' | 'deepseek';
+
+interface VisionProvider {
+  id: ProviderId;
+  displayName: string;
+  /** 拉取这个 Key 当前能用的模型（只返回在线的） */
+  listModels(cfg: ProviderConfig): Promise<RemoteModel[]>;
+  /** 识别一张图，返回统一的 RecognitionResult（第 7.2 节） */
+  recognize(image: Base64Jpeg, modelId: string, cfg: ProviderConfig): Promise<RecognitionResult>;
+}
+
+interface ProviderConfig { apiKey: string; baseUrl?: string; }
+```
+
+| 厂商 | 调用方式 | 怎么保证返回固定 JSON | 拉模型列表 |
+|---|---|---|---|
+| Anthropic | `@anthropic-ai/sdk` | 结构化输出 `output_config.format`（JSON Schema）；开 `fallbacks: "default"`，检查 `stop_reason` | `GET /v1/models`（带 capabilities 字段） |
+| OpenAI | `openai` SDK | Structured Outputs（JSON Schema 严格模式） | `GET /v1/models` |
+| Google Gemini | `@google/genai` | `responseMimeType: application/json` + 响应 schema | `models.list`（带支持的方法列表） |
+| DeepSeek | `openai` SDK，`baseURL` 指向 DeepSeek（兼容 OpenAI 格式） | JSON 模式 + 提示词约束 schema | `GET /models` |
+
+- 不管哪家返回，最后都过一遍 **zod 校验**；校验不通过自动重试 1 次，再失败就提示"识别结果异常"
+- 统一超时 30 秒，网络错误重试 1 次
+- 提示词四家共用一份（`src/ai/prompt.ts`），只在格式上按厂商包装
+- **DeepSeek 注意**：DeepSeek 2026 年 8 月才开放看图（V4 Flash 系列），之前的模型发图会报 400。只列出支持看图的模型
+- RN 环境下若某家 SDK 有兼容问题，该适配器退回用 `fetch` 直接调 REST（Anthropic 始终用官方 SDK）
+
+**默认值**：首次使用默认 Anthropic `claude-opus-5-5`。每家另有一个"推荐模型"（来自模型清单，见 7.4），切换厂商时自动选中该厂商的推荐模型；用户手动选过的会记住。
+
+### 7.2 返回 JSON 结构
+```json
+{
+  "is_vehicle": true,
+  "confidence": 0.86,
+  "make": "Porsche",
+  "model": "911 Carrera",
+  "generation": "992",
+  "year_range": "2019–2024",
+  "body_type": "coupe",
+  "color": "white",
+  "estimated_value_usd": 68500,
+  "security_level": 4,
+  "performance": { "speed": 9, "acceleration": 9, "handling": 9, "braking": 8 },
+  "is_classic_or_limited": false,
+  "note": "如果画面里有多辆车，只描述最居中最大的那辆"
+}
+```
+- `is_vehicle = false` → 提示"没扫到车辆，请对准车再试"
+- `confidence < 0.5` → 卡片标 UNVERIFIED，允许手动修改车型
+- 画面里多辆车 → 只识别最居中、最大的那辆（写在提示词里）
+
+### 7.3 成本估算
+- 每次扫描：图片约 1,000 token + 提示词约 500 token 输入，输出约 300 token
+- Anthropic `claude-opus-5-5` 单次约 $0.02–0.04；小模型（Haiku / Flash 类）通常便宜一个数量级
+- 设置页模型旁边可显示"约 $x / 次"（价格写在模型清单里，可选）
+
+### 7.4 模型管理：切换 + 自动去掉弃用模型
+
+**原则：不在代码里写死模型列表。** 模型列表由三层合并得到：
+
+```
+① 厂商实时列表（listModels）      → 这个 Key 现在能调用哪些模型
+② 模型清单 models.json            → 哪些能看图、哪个推荐、是否弃用 / 停用日期 / 替代型号
+③ 本地黑名单                       → 实际调用时报"模型不存在 / 已停用"的，自动记下
+                    ↓ 合并
+   设置页显示的模型 = ① 中存在  且  ② 不是 retired  且  不在 ③ 中
+```
+
+**② 模型清单 `models.json`**
+```json
+{
+  "version": "2026-12-20",
+  "models": [
+    {
+      "provider": "anthropic",
+      "id": "claude-opus-5-5",
+      "label": "Claude Opus 5.5",
+      "vision": true,
+      "recommended": true,
+      "status": "active"
+    },
+    {
+      "provider": "gemini",
+      "id": "some-old-model",
+      "vision": true,
+      "status": "deprecated",
+      "shutdownDate": "2027-03-01",
+      "replacement": "some-new-model"
+    }
+  ]
+}
+```
+- `status`：`active` 正常 / `deprecated` 即将停用（显示黄色警告和日期）/ `retired` 已停用（不显示）
+- app 里**内置一份**，同时启动时从一个远程地址拉最新版（比如你自己 GitHub 仓库里的 raw 文件），拉不到就用内置的
+- 更新方式：看到哪家宣布弃用，改一下远程 `models.json`，所有手机下次启动自动生效，不用重新打包
+- 实时列表里有、清单里没有的新模型：显示出来但标"未验证看图"，用户可以试；识别成功一次后本地标记为可用
+
+**刷新时机**
+- app 启动时（距离上次超过 24 小时）
+- 设置页手动点 ⟳
+- 切换厂商时
+
+**运行时兜底**
+- 调用报"模型不存在 / 已下线"（404、`model_not_found` 一类）→ 把该模型加进本地黑名单 → 自动切到清单里的 `replacement` 或该厂商推荐模型 → 弹提示"xxx 已下线，已切换到 yyy"，并自动重扫一次
+- 当前选中的模型变成 `deprecated` → 启动时弹一次提示，建议切换，不强制
+- 当前选中的模型变成 `retired` 或从实时列表消失 → 自动切换并提示
+
+**官方弃用信息来源**（更新 `models.json` 时查）
+- Anthropic：docs 里的 Model deprecations 页
+- OpenAI：platform 文档的 Deprecations 页
+- Gemini：ai.google.dev/gemini-api/docs/deprecations
+- DeepSeek：api-docs.deepseek.com 的 News / 模型列表
+
+---
+
+## 8. 数据模型
+
+```ts
+// 一个车型（图鉴里的一格）
+interface CarModel {
+  id: string;              // 规范化后的 "porsche_911-carrera"
+  make: string;
+  model: string;
+  generation?: string;
+  bodyType: string;
+  valueUsd: number;
+  securityLevel: 1 | 2 | 3 | 4 | 5;
+  hasTracker: boolean;
+  performance: { speed: number; acceleration: number; handling: number; braking: number };
+  rarity: 'common' | 'uncommon' | 'rare' | 'epic' | 'legendary';
+  firstScannedAt: number;
+  scanCount: number;
+  coverPhotoUri: string;
+}
+
+// 每一次扫描
+interface Scan {
+  id: string;
+  carModelId: string | null;   // 非车辆 / 失败时为 null
+  photoUri: string;
+  color?: string;
+  confidence: number;
+  access: 'LOCKED' | 'UNLOCKED';
+  scannedAt: number;
+  lat?: number;                // 预留：以后做地图
+  lng?: number;
+  provider: ProviderId;        // 这次用的哪家
+  modelId: string;             // 这次用的哪个模型（方便对比各家准确度）
+  rawResult: string;           // AI 原始 JSON，方便调试
+}
+```
+
+SQLite 两张表：`car_models`、`scans`。照片存在 `documentDirectory/scans/{scanId}.jpg`。
+
+---
+
+## 9. 项目结构（计划）
+
+```
+WAink/
+├─ app/                      # expo-router 页面
+│  ├─ (tabs)/
+│  │  ├─ index.tsx           # 扫描页
+│  │  ├─ collection.tsx      # 图鉴
+│  │  └─ settings.tsx        # 设置
+│  ├─ car/[id].tsx           # 车辆详情
+│  └─ scan-result.tsx        # 卡片 Modal
+├─ src/
+│  ├─ ai/
+│  │  ├─ providers/          # anthropic.ts / openai.ts / gemini.ts / deepseek.ts
+│  │  ├─ registry.ts         # 合并实时列表 + models.json + 本地黑名单
+│  │  ├─ models.json         # 内置模型清单（远程有新版时覆盖）
+│  │  ├─ recognize.ts        # 入口：取当前厂商/模型 → 调用 → 校验 → 兜底切换
+│  │  ├─ prompt.ts           # 四家共用的识别提示词
+│  │  └─ schema.ts           # JSON Schema + zod 校验
+│  ├─ settings/keys.ts       # 各厂商 API Key、Base URL（SecureStore）
+│  ├─ game/stats.ts          # 稀有度、上牌费、追踪器、稳定随机
+│  ├─ db/                    # SQLite 读写
+│  ├─ components/            # VehicleCard、ScanOverlay、StatBar…
+│  └─ theme.ts               # 颜色、字体
+└─ DESIGN.md
+```
+
+---
+
+## 10. 里程碑
+
+| 阶段 | 内容 | 完成标准 |
+|---|---|---|
+| M1 骨架 | Expo 项目、3 个 Tab、主题色 | 手机 Expo Go 能打开 |
+| M2 相机 | 取景、拍照、压缩、扫描动画 | 能拍照并看到扫描动画 |
+| M3 识别 | 适配层 + Anthropic 先跑通；设置页 Key 输入 / 测试 | 拍真车能得到正确车型 |
+| M3.5 多厂商 | OpenAI / Gemini / DeepSeek 适配器、模型列表合并、弃用兜底 | 四家都能切换并识别；停用模型不出现 |
+| M4 卡片 | 卡片 UI、字段规则、数字滚动、震动 | 扫完弹出完整卡片 |
+| M5 图鉴 | SQLite 存储、网格、筛选、详情页 | 扫过的车都能在图鉴里找到 |
+| M6 打磨 | 音效、NEW! 特效、错误提示、边界情况 | 日常可用 |
+
+---
+
+## 11. 待你确认
+
+1. **货币**：卡片默认显示 `$`（游戏味）还是 `¥`？
+2. **远程模型清单放哪**：建议放一个你自己的 GitHub 仓库（raw 文件地址），也可以先只用内置版
+3. **iPhone 安装**：没有 Mac 的话 iPhone 只能用 Expo Go 跑（足够自用）；要独立安装包需要 Apple 开发者账号（$99/年）+ EAS 云构建。
+4. **扫描按钮**：点按拍照，还是像游戏里一样"长按瞄准、松开扫描"？

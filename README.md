@@ -7,7 +7,7 @@ GTA6 WAiNK 风格的扫车 App（自用）。拍一辆真车，AI 识别车型�
 ## 进度
 
 - [x] M1 骨架：Expo 项目、扫描 / 图鉴 / 设置三个 Tab、霓虹主题
-- [ ] M2 相机
+- [x] M2 相机：取景、拍照压缩（长边 1024px）、扫描动画、震动
 - [ ] M3 识别（Anthropic）
 - [ ] M3.5 多厂商（OpenAI / Gemini / DeepSeek）与模型管理
 - [ ] M4 车辆卡片

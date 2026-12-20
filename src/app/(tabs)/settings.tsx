@@ -1,23 +1,62 @@
 import { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { describeAnthropicError, DEFAULT_ANTHROPIC_MODEL, testAnthropicKey } from '@/ai/anthropic';
+import { PROVIDERS, type ProviderId, type ProviderInfo } from '@/ai/providers';
+import { ApiKeyDialog } from '@/components/api-key-dialog';
 import { Card, ScreenHeader, SectionLabel } from '@/components/ui';
+import { deleteApiKey, maskKey, setApiKey, useApiKeys } from '@/settings/keys';
 import { Colors, Radius, Spacing, Type } from '@/theme';
 
-// M1：设置页布局占位。Key 存储与模型列表在 M3 / M3.5 实现（DESIGN.md 4.4、7.4）。
-const PROVIDERS = [
-  { id: 'anthropic', label: 'Anthropic' },
-  { id: 'openai', label: 'OpenAI' },
-  { id: 'gemini', label: 'Gemini' },
-  { id: 'deepseek', label: 'DeepSeek' },
-] as const;
+const PROVIDER_IDS = PROVIDERS.map((p) => p.id);
 
-type ProviderId = (typeof PROVIDERS)[number]['id'];
+type TestState = { status: 'testing' } | { status: 'ok'; models: number } | { status: 'error'; message: string };
 
 export default function SettingsScreen() {
   const [provider, setProvider] = useState<ProviderId>('anthropic');
   const [currency, setCurrency] = useState<'$' | '¥'>('$');
+  const { keys, loaded, reload } = useApiKeys(PROVIDER_IDS);
+  const [editing, setEditing] = useState<ProviderInfo | null>(null);
+  const [tests, setTests] = useState<Partial<Record<ProviderId, TestState>>>({});
+
+  async function runTest(id: ProviderId, key: string) {
+    if (id !== 'anthropic') return;
+    setTests((t) => ({ ...t, [id]: { status: 'testing' } }));
+    try {
+      const models = await testAnthropicKey(key);
+      setTests((t) => ({ ...t, [id]: { status: 'ok', models } }));
+    } catch (e) {
+      setTests((t) => ({ ...t, [id]: { status: 'error', message: describeAnthropicError(e) } }));
+    }
+  }
+
+  async function handleSave(key: string) {
+    if (!editing) return;
+    const id = editing.id;
+    setEditing(null);
+    await setApiKey(id, key);
+    await reload();
+    runTest(id, key);
+  }
+
+  function confirmDelete(p: ProviderInfo) {
+    const doDelete = async () => {
+      await deleteApiKey(p.id);
+      setTests((t) => ({ ...t, [p.id]: undefined }));
+      await reload();
+    };
+    if (Platform.OS === 'web') {
+      doDelete();
+      return;
+    }
+    Alert.alert(`删除 ${p.label} Key？`, '删除后需要重新填写才能使用这家的模型。', [
+      { text: '取消', style: 'cancel' },
+      { text: '删除', style: 'destructive', onPress: doDelete },
+    ]);
+  }
+
+  const current = PROVIDERS.find((p) => p.id === provider)!;
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
@@ -31,29 +70,54 @@ export default function SettingsScreen() {
                 key={p.id}
                 label={p.label}
                 active={provider === p.id}
+                dimmed={!p.available}
                 onPress={() => setProvider(p.id)}
               />
             ))}
           </View>
           <View style={styles.modelRow}>
             <Text style={Type.label}>模型</Text>
-            <Text style={styles.muted}>填入 API Key 后显示可用模型</Text>
+            {!current.available ? (
+              <Text style={styles.muted}>{current.label} 将在 M3.5 接入</Text>
+            ) : keys[current.id] ? (
+              <Text style={[Type.mono, { fontSize: 14 }]}>{DEFAULT_ANTHROPIC_MODEL}（模型切换在 M3.5）</Text>
+            ) : (
+              <Text style={styles.muted}>填入 API Key 后可用</Text>
+            )}
           </View>
         </Card>
 
         <Card>
           <SectionLabel>API Keys</SectionLabel>
-          {PROVIDERS.map((p, i) => (
-            <View key={p.id} style={[styles.keyRow, i > 0 && styles.divider]}>
-              <Text style={Type.body}>{p.label}</Text>
-              <View style={styles.keyRight}>
-                <Text style={styles.muted}>未设置</Text>
-                <Pressable style={styles.smallButton} disabled>
-                  <Text style={styles.smallButtonText}>添加</Text>
-                </Pressable>
-              </View>
-            </View>
-          ))}
+          {!loaded && <ActivityIndicator color={Colors.neonPink} />}
+          {loaded &&
+            PROVIDERS.map((p, i) => {
+              const key = keys[p.id];
+              const test = tests[p.id];
+              return (
+                <View key={p.id} style={[styles.keyBlock, i > 0 && styles.divider]}>
+                  <View style={styles.keyRow}>
+                    <View style={{ flexShrink: 1 }}>
+                      <Text style={Type.body}>{p.label}</Text>
+                      <Text style={[styles.muted, styles.keyText]}>
+                        {key ? maskKey(key) : p.available ? '未设置' : '将在 M3.5 接入'}
+                      </Text>
+                    </View>
+                    <View style={styles.keyRight}>
+                      {key && p.available && (
+                        <SmallButton label="测试" onPress={() => runTest(p.id, key)} />
+                      )}
+                      {key ? (
+                        <SmallButton label="删除" onPress={() => confirmDelete(p)} />
+                      ) : (
+                        <SmallButton label="添加" disabled={!p.available} onPress={() => setEditing(p)} />
+                      )}
+                    </View>
+                  </View>
+                  {test && <TestResult state={test} />}
+                </View>
+              );
+            })}
         </Card>
 
         <Card>
@@ -68,15 +132,42 @@ export default function SettingsScreen() {
           </View>
         </Card>
       </ScrollView>
+
+      <ApiKeyDialog provider={editing} onCancel={() => setEditing(null)} onSave={handleSave} />
     </SafeAreaView>
   );
 }
 
-function SegmentButton({ label, active, onPress }: { label: string; active: boolean; onPress: () => void }) {
+function TestResult({ state }: { state: TestState }) {
+  if (state.status === 'testing') {
+    return (
+      <View style={styles.testRow}>
+        <ActivityIndicator size="small" color={Colors.textMuted} />
+        <Text style={styles.muted}>正在测试…</Text>
+      </View>
+    );
+  }
+  if (state.status === 'ok') {
+    return <Text style={[styles.testText, { color: Colors.scanGreen }]}>✓ 连接成功，可用模型 {state.models} 个</Text>;
+  }
+  return <Text style={[styles.testText, { color: Colors.danger }]}>✗ {state.message}</Text>;
+}
+
+function SegmentButton({
+  label,
+  active,
+  dimmed,
+  onPress,
+}: {
+  label: string;
+  active: boolean;
+  dimmed?: boolean;
+  onPress: () => void;
+}) {
   return (
     <Pressable
       onPress={onPress}
-      style={[styles.segmentButton, active && styles.segmentButtonActive]}
+      style={[styles.segmentButton, active && styles.segmentButtonActive, dimmed && !active && { opacity: 0.5 }]}
       accessibilityRole="button"
       accessibilityState={{ selected: active }}>
       <Text style={[styles.segmentText, active && { color: Colors.text }]}>{label}</Text>
@@ -84,14 +175,22 @@ function SegmentButton({ label, active, onPress }: { label: string; active: bool
   );
 }
 
+function SmallButton({ label, onPress, disabled }: { label: string; onPress: () => void; disabled?: boolean }) {
+  return (
+    <Pressable
+      onPress={onPress}
+      disabled={disabled}
+      style={[styles.smallButton, disabled && { opacity: 0.4 }]}
+      accessibilityRole="button">
+      <Text style={styles.smallButtonText}>{label}</Text>
+    </Pressable>
+  );
+}
+
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.background },
   content: { padding: Spacing.lg, gap: Spacing.lg },
-  segment: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: Spacing.sm,
-  },
+  segment: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.sm },
   segmentButton: {
     paddingVertical: Spacing.sm,
     paddingHorizontal: Spacing.md,
@@ -99,28 +198,23 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: Colors.cardBorder,
   },
-  segmentButtonActive: {
-    borderColor: Colors.neonPink,
-    backgroundColor: 'rgba(255, 46, 136, 0.15)',
-  },
+  segmentButtonActive: { borderColor: Colors.neonPink, backgroundColor: 'rgba(255, 46, 136, 0.15)' },
   segmentText: { fontWeight: '700', color: Colors.textMuted },
   modelRow: { marginTop: Spacing.lg, gap: Spacing.xs },
   muted: { color: Colors.textMuted, fontSize: 14 },
-  keyRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: Spacing.md,
-  },
+  keyBlock: { paddingVertical: Spacing.md, gap: Spacing.xs },
+  keyRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: Spacing.md },
+  keyText: { fontFamily: 'monospace', fontSize: 12, marginTop: 2 },
   divider: { borderTopWidth: 1, borderTopColor: Colors.cardBorder },
-  keyRight: { flexDirection: 'row', alignItems: 'center', gap: Spacing.md },
+  keyRight: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm },
   smallButton: {
     paddingVertical: Spacing.xs,
     paddingHorizontal: Spacing.md,
     borderRadius: Radius.sm,
     borderWidth: 1,
     borderColor: Colors.cardBorder,
-    opacity: 0.5,
   },
   smallButtonText: { color: Colors.text, fontWeight: '700' },
+  testRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm },
+  testText: { fontSize: 13 },
 });

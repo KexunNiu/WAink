@@ -1,6 +1,6 @@
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import * as Haptics from 'expo-haptics';
-import { useIsFocused } from 'expo-router';
+import { useIsFocused, useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Image, Linking, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, {
@@ -12,15 +12,18 @@ import Animated, {
 } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { describeRecognitionError, MissingKeyError, recognizeVehicle, type Recognition } from '@/ai/recognize';
 import { ScanOverlay } from '@/components/scan-overlay';
 import { ScreenHeader } from '@/components/ui';
+import { VehicleWrap } from '@/components/vehicle-wrap';
+import { formatUsd, rarityFor } from '@/game/stats';
 import { compressPhoto, type CompressedPhoto } from '@/scan/capture';
-import { Colors, Radius, Spacing, Type } from '@/theme';
+import { Colors, Radius, Rarity, Spacing, Type } from '@/theme';
 
 type Phase = 'idle' | 'scanning' | 'done' | 'error';
 
-// M2：扫描动画至少播放这么久。M3 接入 AI 后改为等待识别结果。
-const MIN_SCAN_MS = 1500;
+// 扫描动画至少播放这么久，识别再快也让动画完整走一遍
+const MIN_SCAN_MS = 1200;
 
 function haptic(fn: () => Promise<void>) {
   if (Platform.OS !== 'web') fn().catch(() => {});
@@ -35,8 +38,11 @@ export default function ScanScreen() {
   const [phase, setPhase] = useState<Phase>('idle');
   const [photo, setPhoto] = useState<CompressedPhoto | null>(null);
   const [frozenUri, setFrozenUri] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ message: string; needsKey: boolean } | null>(null);
+  const [result, setResult] = useState<Recognition | null>(null);
+  const [viewport, setViewport] = useState({ width: 0, height: 0 });
   const [todayCount, setTodayCount] = useState(0);
+  const router = useRouter();
 
   // 瞄准框轻微呼吸
   const scale = useSharedValue(1);
@@ -62,14 +68,24 @@ export default function ScanScreen() {
       const shot = await cameraRef.current.takePictureAsync({ quality: 0.9, shutterSound: false });
       setFrozenUri(shot.uri);
       const compressed = await compressPhoto(shot);
+      setPhoto(compressed);
+      const recognition = await recognizeVehicle(compressed);
       await minDelay;
 
-      setPhoto(compressed);
+      if (!recognition.raw.is_vehicle) {
+        setError({ message: '没扫到车辆，对准一辆车再试', needsKey: false });
+        setPhase('error');
+        haptic(() => Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning));
+        return;
+      }
+
+      setResult(recognition);
       setTodayCount((n) => n + 1);
       setPhase('done');
       haptic(() => Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success));
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      await minDelay;
+      setError({ message: describeRecognitionError(e), needsKey: e instanceof MissingKeyError });
       setPhase('error');
       haptic(() => Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error));
     }
@@ -82,13 +98,19 @@ export default function ScanScreen() {
     setPhase('idle');
     setFrozenUri(null);
     setError(null);
+    setResult(null);
   }
+
+  const raw = result?.raw;
+  const rarity = raw ? rarityFor(raw.estimated_value_usd, raw.is_classic_or_limited) : null;
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
       <ScreenHeader title="车辆扫描" right={<Text style={Type.label}>今日 {todayCount} 辆</Text>} />
 
-      <View style={styles.viewport}>
+      <View
+        style={styles.viewport}
+        onLayout={(e) => setViewport({ width: e.nativeEvent.layout.width, height: e.nativeEvent.layout.height })}>
         {!permission ? (
           <ActivityIndicator color={Colors.neonPink} />
         ) : !permission.granted ? (
@@ -123,22 +145,47 @@ export default function ScanScreen() {
 
             <ScanOverlay active={phase === 'scanning'} />
 
-            {phase === 'done' && photo && (
-              <View style={styles.resultChip}>
-                <Text style={styles.resultTitle}>已捕获</Text>
-                <Text style={styles.resultMeta}>
-                  {photo.width}×{photo.height} · {Math.round(photo.bytes / 1024)} KB
-                </Text>
-                <Text style={styles.resultNote}>AI 识别将在 M3 接入 · 点按钮继续扫描</Text>
-              </View>
+            {phase === 'done' && result && raw && rarity && (
+              <>
+                <VehicleWrap
+                  outline={result.outline}
+                  imageWidth={result.imageWidth}
+                  imageHeight={result.imageHeight}
+                  width={viewport.width}
+                  height={viewport.height}
+                  title={`${raw.make} ${raw.model}`}
+                  subtitle={`${formatUsd(raw.estimated_value_usd)} · ${Rarity[rarity].label}`}
+                  accent={Rarity[rarity].color}
+                />
+                <View style={[styles.resultChip, { borderColor: Rarity[rarity].color }]}>
+                  <Text style={[styles.resultTitle, { color: Rarity[rarity].color }]}>
+                    {raw.confidence < 0.5 ? 'UNVERIFIED' : 'VEHICLE IDENTIFIED'}
+                  </Text>
+                  <Text style={styles.resultName} numberOfLines={1}>
+                    {raw.make} {raw.model}
+                  </Text>
+                  <Text style={styles.resultMeta} numberOfLines={1}>
+                    {[raw.year_range, raw.body_type, raw.color].filter(Boolean).join(' · ')}
+                  </Text>
+                  <Text style={styles.resultNote}>完整车辆卡片在 M4 · 点按钮继续扫描</Text>
+                </View>
+              </>
             )}
 
-            {phase === 'error' && (
+            {phase === 'error' && error && (
               <View style={[styles.resultChip, { borderColor: Colors.danger }]}>
                 <Text style={[styles.resultTitle, { color: Colors.danger }]}>扫描失败</Text>
                 <Text style={styles.resultNote} numberOfLines={3}>
-                  {error}
+                  {error.message}
                 </Text>
+                {error.needsKey && (
+                  <Pressable
+                    style={styles.chipButton}
+                    onPress={() => router.navigate('/settings')}
+                    accessibilityRole="button">
+                    <Text style={styles.chipButtonText}>去设置 API Key</Text>
+                  </Pressable>
+                )}
               </View>
             )}
           </>
@@ -230,7 +277,17 @@ const styles = StyleSheet.create({
     padding: Spacing.lg,
   },
   resultTitle: { color: Colors.scanGreen, fontSize: 16, fontWeight: '900', letterSpacing: 3 },
-  resultMeta: { ...Type.mono, marginTop: Spacing.xs },
+  resultName: { ...Type.heading, marginTop: Spacing.xs, textTransform: 'uppercase' },
+  resultMeta: { ...Type.mono, fontSize: 13, color: Colors.textMuted, marginTop: 2 },
+  chipButton: {
+    alignSelf: 'flex-start',
+    marginTop: Spacing.md,
+    paddingVertical: Spacing.xs,
+    paddingHorizontal: Spacing.md,
+    borderRadius: Radius.sm,
+    backgroundColor: Colors.neonPink,
+  },
+  chipButtonText: { color: Colors.text, fontWeight: '800' },
   resultNote: { color: Colors.textMuted, fontSize: 12, marginTop: Spacing.sm },
   permission: { alignItems: 'center', padding: Spacing.xl, gap: Spacing.md },
   permissionText: { color: Colors.textMuted, textAlign: 'center', lineHeight: 20 },

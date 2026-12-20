@@ -2,4 +2,34 @@
 
 GTA6 WAiNK 风格的扫车 App（自用）。拍一辆真车，AI 识别车型，生成游戏风格的车辆卡片并收进图鉴。
 
-当前处于设计阶段，详见 [DESIGN.md](DESIGN.md)。
+设计方案见 [DESIGN.md](DESIGN.md)。
+
+## 进度
+
+- [x] M1 骨架：Expo 项目、扫描 / 图鉴 / 设置三个 Tab、霓虹主题
+- [ ] M2 相机
+- [ ] M3 识别（Anthropic）
+- [ ] M3.5 多厂商（OpenAI / Gemini / DeepSeek）与模型管理
+- [ ] M4 车辆卡片
+- [ ] M5 图鉴
+- [ ] M6 打磨
+
+## 运行
+
+需要 Node.js 20+。手机上安装 **Expo Go**（App Store / Google Play）。
+
+```bash
+npm install
+npx expo start
+```
+
+用 Expo Go 扫终端里的二维码即可在手机上打开（手机和电脑需在同一局域网）。
+
+浏览器预览：`npx expo start --web`
+
+## 检查
+
+```bash
+npm run typecheck
+npm run lint
+```

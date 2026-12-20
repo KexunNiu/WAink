@@ -40,6 +40,53 @@ const SMOOTHING = 0.45;
 /** 连续这么多帧没看到车才熄灭光边，避免一闪一闪 */
 const MISS_FRAMES_TO_CLEAR = 3;
 
+// worklet 辅助函数必须写在使用它们的代码前面（worklet 插件会去掉函数提升）
+function orientationDegrees(orientation: string): number {
+  'worklet';
+  switch (orientation) {
+    case 'right':
+      return 90;
+    case 'down':
+      return 180;
+    case 'left':
+      return 270;
+    default:
+      return 0;
+  }
+}
+
+/**
+ * 缩放器输出正方形上的点 (u, v) → 原始帧缓冲区里的归一化坐标。
+ * 和 react-native-vision-camera-resizer 的 Resizer.comp 着色器（cover 模式）完全同一套换算。
+ */
+function squareToBuffer(u: number, v: number, fw: number, fh: number, rotation: number, mirrored: boolean): number[] {
+  'worklet';
+  const sideways = rotation === 90 || rotation === 270;
+  const sw = sideways ? fh : fw;
+  const sh = sideways ? fw : fh;
+  const out = SEG_SIZE;
+  const scale = Math.max(out / sw, out / sh);
+  const rw = sw * scale;
+  const rh = sh * scale;
+  let x = (u * out - (out - rw) / 2) / rw;
+  let y = (v * out - (out - rh) / 2) / rh;
+  const inverse = (360 - rotation) % 360;
+  if (inverse === 90) {
+    const t = x;
+    x = 1 - y;
+    y = t;
+  } else if (inverse === 180) {
+    x = 1 - x;
+    y = 1 - y;
+  } else if (inverse === 270) {
+    const t = x;
+    x = y;
+    y = 1 - t;
+  }
+  if (mirrored) x = 1 - x;
+  return [x, y];
+}
+
 export default function LiveCamera({ isActive, detect, onReady, onOutline, onError, ref }: Props) {
   const cameraRef = useRef<CameraRef>(null);
   const model = useSegmentationModel(onError);
@@ -174,52 +221,6 @@ export default function LiveCamera({ isActive, detect, onReady, onOutline, onErr
       onError={(e) => onError?.(e.message)}
     />
   );
-}
-
-function orientationDegrees(orientation: string): number {
-  'worklet';
-  switch (orientation) {
-    case 'right':
-      return 90;
-    case 'down':
-      return 180;
-    case 'left':
-      return 270;
-    default:
-      return 0;
-  }
-}
-
-/**
- * 缩放器输出正方形上的点 (u, v) → 原始帧缓冲区里的归一化坐标。
- * 和 react-native-vision-camera-resizer 的 Resizer.comp 着色器（cover 模式）完全同一套换算。
- */
-function squareToBuffer(u: number, v: number, fw: number, fh: number, rotation: number, mirrored: boolean): number[] {
-  'worklet';
-  const sideways = rotation === 90 || rotation === 270;
-  const sw = sideways ? fh : fw;
-  const sh = sideways ? fw : fh;
-  const out = SEG_SIZE;
-  const scale = Math.max(out / sw, out / sh);
-  const rw = sw * scale;
-  const rh = sh * scale;
-  let x = (u * out - (out - rw) / 2) / rw;
-  let y = (v * out - (out - rh) / 2) / rh;
-  const inverse = (360 - rotation) % 360;
-  if (inverse === 90) {
-    const t = x;
-    x = 1 - y;
-    y = t;
-  } else if (inverse === 180) {
-    x = 1 - x;
-    y = 1 - y;
-  } else if (inverse === 270) {
-    const t = x;
-    x = y;
-    y = 1 - t;
-  }
-  if (mirrored) x = 1 - x;
-  return [x, y];
 }
 
 /** 加载分割模型：优先用 GPU，不支持的手机退回 CPU */

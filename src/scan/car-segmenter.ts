@@ -130,13 +130,9 @@ export function extractVehicleOutline(logits: Float32Array): number[] | null {
     }
     // 往外放半格，让光边落在车身边缘而不是压在车身上
     const reach = far + 0.5;
-    out[i * 2] = clamp01((cx + dx * reach + 0.5) / GRID);
-    out[i * 2 + 1] = clamp01((cy + dy * reach + 0.5) / GRID);
+    // 不调用其他辅助函数：worklet 插件会把函数声明改成不会提升的常量，写在后面的函数在帧线程里是 undefined
+    out[i * 2] = Math.min(1, Math.max(0, (cx + dx * reach + 0.5) / GRID));
+    out[i * 2 + 1] = Math.min(1, Math.max(0, (cy + dy * reach + 0.5) / GRID));
   }
   return out;
-}
-
-function clamp01(v: number): number {
-  'worklet';
-  return v < 0 ? 0 : v > 1 ? 1 : v;
 }

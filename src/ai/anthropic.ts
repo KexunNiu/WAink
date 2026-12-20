@@ -1,5 +1,5 @@
 import Anthropic from '@anthropic-ai/sdk';
-import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
+import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod.js';
 
 import { buildPrompt, RecognitionSchema, type RawRecognition } from './schema';
 

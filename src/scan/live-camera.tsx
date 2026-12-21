@@ -1,4 +1,4 @@
-// 实时包车相机（仅安卓开发版）：VisionCamera 逐帧把画面交给手机本地的 DeepLabV3 分割模型，
+// 实时包车相机（仅安卓开发版）：VisionCamera 逐帧把画面交给手机本地的 YOLO11n-seg 实例分割模型，
 // 找到车就把轮廓交给界面画光边。拍照时截取预览画面（和屏幕上看到的完全一致）。
 //
 // 这个文件引用了原生模块，Expo Go 里没有，所以只能通过 live-support.ts 按需 require。
@@ -10,10 +10,10 @@ import { Camera, useFrameOutput, type CameraRef } from 'react-native-vision-came
 import { useResizer } from 'react-native-vision-camera-resizer';
 import { scheduleOnRN } from 'react-native-worklets';
 
-import { extractVehicleOutline, normalizeInput, SEG_SIZE } from './car-segmenter';
+import { DET_LENGTH, extractVehicleOutline, PROTO_LENGTH, SEG_SIZE } from './yolo-segmenter';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- .tflite 模型作为资源文件打包
-const MODEL = require('../../assets/models/deeplabv3_257_mv_gpu.tflite');
+const MODEL = require('../../assets/models/yolo11n-seg_480.tflite');
 
 /** 车的轮廓，已换算成相机画面（Camera 视图）里的坐标：[x0, y0, x1, y1, ...] */
 export interface LiveOutline {
@@ -38,7 +38,7 @@ interface Props {
 /** 车的位置（中心）每帧跟上多少：手一晃车就在画面里挪，这个要跟得快 */
 const CENTER_FOLLOW = 0.35;
 /** 车的形状（各方向离中心多远）每帧跟上多少：模型每帧给的边缘都在抖，这个要慢 */
-const SHAPE_FOLLOW = 0.12;
+const SHAPE_FOLLOW = 0.3;
 /** 每个点移动不到这么多像素就当没动，消掉静止时的细碎抖动 */
 const DEAD_ZONE = 2.5;
 
@@ -88,7 +88,7 @@ function orientationDegrees(orientation: string): number {
 
 /**
  * 缩放器输出正方形上的点 (u, v) → 原始帧缓冲区里的归一化坐标。
- * 和 react-native-vision-camera-resizer 的 Resizer.comp 着色器（cover 模式）完全同一套换算。
+ * 和 react-native-vision-camera-resizer 的 Resizer.comp 着色器（contain 模式，即上下或左右留黑边）完全同一套换算。
  */
 function squareToBuffer(u: number, v: number, fw: number, fh: number, rotation: number, mirrored: boolean): number[] {
   'worklet';
@@ -96,7 +96,7 @@ function squareToBuffer(u: number, v: number, fw: number, fh: number, rotation: 
   const sw = sideways ? fh : fw;
   const sh = sideways ? fw : fh;
   const out = SEG_SIZE;
-  const scale = Math.max(out / sw, out / sh);
+  const scale = Math.min(out / sw, out / sh);
   const rw = sw * scale;
   const rh = sh * scale;
   let x = (u * out - (out - rw) / 2) / rw;
@@ -126,7 +126,8 @@ export default function LiveCamera({ isActive, detect, onReady, onOutline, onErr
     height: SEG_SIZE,
     channelOrder: 'rgb',
     dataType: 'float32',
-    scaleMode: 'cover',
+    // 整幅画面缩进正方形（留黑边），取景框里任何位置的车都看得到；YOLO 训练时也是这样喂图的
+    scaleMode: 'contain',
     pixelLayout: 'interleaved',
   });
 
@@ -205,15 +206,22 @@ export default function LiveCamera({ isActive, detect, onReady, onOutline, onErr
           return;
         }
         const resized = frameResizer.resize(frame);
-        const input = new Float32Array(resized.getPixelBuffer().slice(0));
+        const input = resized.getPixelBuffer().slice(0);
         resized.dispose();
-        normalizeInput(input);
-        const outputs = segModel.runSync([input.buffer]);
-        const square = extractVehicleOutline(new Float32Array(outputs[0]));
+        const outputs = segModel.runSync([input]);
+        // 两个输出（检测头、掩码原型）在 TFLite 里的顺序不固定，按大小认
+        let det: Float32Array | null = null;
+        let proto: Float32Array | null = null;
+        for (let i = 0; i < outputs.length; i++) {
+          const arr = new Float32Array(outputs[i]);
+          if (arr.length === DET_LENGTH) det = arr;
+          else if (arr.length === PROTO_LENGTH) proto = arr;
+        }
+        const square = det && proto ? extractVehicleOutline(det, proto) : null;
 
         let cameraPoints: number[] | null = null;
         if (square) {
-          // 模型输入是缩放器转正、cover 裁剪后的正方形：正方形 [0,1] → 原始帧像素 → 相机坐标
+          // 模型输入是缩放器转正、contain 缩放后的正方形：正方形 [0,1] → 原始帧像素 → 相机坐标
           const rotation = orientationDegrees(frame.orientation);
           const mirrored = frame.isMirrored;
           const fw = frame.width;

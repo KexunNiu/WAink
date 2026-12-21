@@ -141,8 +141,7 @@ export default function LiveCamera({ isActive, detect, onReady, onOutline, onErr
     onOutlineRef.current = onOutline;
   }, [onOutline]);
 
-  const handleResult = useCallback((cameraPoints: number[] | null, inferMs = 0, topScore = 0, outputs = '', thumb = '') => {
-    if (thumb) console.log(`[WAink] 模型输入：${thumb}`);
+  const handleResult = useCallback((cameraPoints: number[] | null, inferMs = 0, topScore = 0, outputs = '') => {
     const now = Date.now();
     const st = stats.current;
     if (st.since === 0) st.since = now;
@@ -242,37 +241,6 @@ export default function LiveCamera({ isActive, detect, onReady, onOutline, onErr
         const oy = frame.convertFramePointToCameraPoint({ x: 0, y: fh });
         frame.dispose();
 
-        // 诊断：大约每 5 秒抽一帧，把模型实际看到的画面缩成 24×24 灰度字符画打到日志里
-        let thumb = '';
-        if (Date.now() % 5000 < 160) {
-          const px = new Float32Array(input);
-          let mn = 1e9;
-          let mx = -1e9;
-          let sum = 0;
-          for (let i = 0; i < px.length; i++) {
-            const v = px[i];
-            if (v < mn) mn = v;
-            if (v > mx) mx = v;
-            sum += v;
-          }
-          // 64×64 RGB，每个通道两位十六进制
-          const G = 64;
-          const hex = '0123456789abcdef';
-          let dump = '';
-          for (let gy = 0; gy < G; gy++) {
-            for (let gx = 0; gx < G; gx++) {
-              const x = Math.floor(((gx + 0.5) / G) * SEG_SIZE);
-              const y = Math.floor(((gy + 0.5) / G) * SEG_SIZE);
-              const i = (y * SEG_SIZE + x) * 3;
-              for (let c = 0; c < 3; c++) {
-                const v = Math.min(255, Math.max(0, Math.round(px[i + c] * (mx > 1.5 ? 1 : 255))));
-                dump += hex[v >> 4] + hex[v & 15];
-              }
-            }
-          }
-          thumb = `长度 ${px.length}，最小 ${mn.toFixed(2)}，最大 ${mx.toFixed(2)}，平均 ${(sum / px.length).toFixed(2)} IMG64:${dump}`;
-        }
-
         const started = Date.now();
         const outputs = segModel.runSync([input]);
         const elapsed = Date.now() - started;
@@ -307,7 +275,7 @@ export default function LiveCamera({ isActive, detect, onReady, onOutline, onErr
             cameraPoints[i + 1] = o.y + (ox.y - o.y) * p[0] + (oy.y - o.y) * p[1];
           }
         }
-        scheduleOnRN(handleResult, cameraPoints, elapsed, topScore, shapes, thumb);
+        scheduleOnRN(handleResult, cameraPoints, elapsed, topScore, shapes);
       },
       [detect, segModel, frameResizer, handleResult],
     ),

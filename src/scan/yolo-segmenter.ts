@@ -18,8 +18,8 @@ export const PROTO_SIZE = SEG_SIZE / 4;
 
 /** COCO 里算作“车”的类别：2 car，5 bus，7 truck */
 const VEHICLE_CLASSES = [2, 5, 7];
-/** 候选框分数至少这么高才算车 */
-const MIN_SCORE = 0.35;
+/** 候选框分数至少这么高才算车（拍屏幕、远处的小车分数常在 0.2~0.35） */
+const MIN_SCORE = 0.25;
 /** 车至少占画面这么大比例才算（太小的多半是远处的车） */
 const MIN_AREA_RATIO = 0.01;
 

@@ -35,8 +35,39 @@ interface Props {
   ref?: Ref<LiveCameraHandle>;
 }
 
-/** 相邻两帧轮廓的平滑系数：越小越稳，越大越跟手 */
-const SMOOTHING = 0.45;
+/** 车的位置（中心）每帧跟上多少：手一晃车就在画面里挪，这个要跟得快 */
+const CENTER_FOLLOW = 0.35;
+/** 车的形状（各方向离中心多远）每帧跟上多少：模型每帧给的边缘都在抖，这个要慢 */
+const SHAPE_FOLLOW = 0.12;
+/** 每个点移动不到这么多像素就当没动，消掉静止时的细碎抖动 */
+const DEAD_ZONE = 2.5;
+
+/**
+ * 把轮廓拆成“中心 + 每个点相对中心的偏移”，并沿轮廓做一次邻点平均，压掉单条射线的跳变。
+ */
+function splitOutline(view: number[]): { cx: number; cy: number; offsets: number[] } {
+  const n = view.length / 2;
+  let cx = 0;
+  let cy = 0;
+  for (let i = 0; i < n; i++) {
+    cx += view[i * 2];
+    cy += view[i * 2 + 1];
+  }
+  cx /= n;
+  cy /= n;
+  let offsets = view.map((v, i) => v - (i % 2 === 0 ? cx : cy));
+  for (let pass = 0; pass < 2; pass++) {
+    const src = offsets;
+    offsets = src.map((v, i) => {
+      const k = i % 2;
+      const p = Math.floor(i / 2);
+      const prev = src[((p - 1 + n) % n) * 2 + k];
+      const next = src[((p + 1) % n) * 2 + k];
+      return (prev + v * 2 + next) / 4;
+    });
+  }
+  return { cx, cy, offsets };
+}
 /** 连续这么多帧没看到车才熄灭光边，避免一闪一闪 */
 const MISS_FRAMES_TO_CLEAR = 3;
 
@@ -100,7 +131,7 @@ export default function LiveCamera({ isActive, detect, onReady, onOutline, onErr
   });
 
   // ---- JS 线程：前后帧平滑 + 去抖 ----
-  const previous = useRef<number[] | null>(null);
+  const previous = useRef<{ cx: number; cy: number; offsets: number[] } | null>(null);
   const misses = useRef(0);
   const onOutlineRef = useRef(onOutline);
   useEffect(() => {
@@ -130,11 +161,22 @@ export default function LiveCamera({ isActive, detect, onReady, onOutline, onErr
       return; // 预览还没就绪
     }
     misses.current = 0;
+    const next = splitOutline(view);
     const prev = previous.current;
-    const smoothed =
-      prev && prev.length === view.length ? view.map((v, i) => prev[i] + (v - prev[i]) * SMOOTHING) : view;
-    previous.current = smoothed;
-    onOutlineRef.current({ points: smoothed });
+    let state = next;
+    if (prev && prev.offsets.length === next.offsets.length) {
+      const follow = (from: number, to: number, rate: number) =>
+        Math.abs(to - from) < DEAD_ZONE ? from : from + (to - from) * rate;
+      state = {
+        cx: follow(prev.cx, next.cx, CENTER_FOLLOW),
+        cy: follow(prev.cy, next.cy, CENTER_FOLLOW),
+        offsets: prev.offsets.map((o, i) => follow(o, next.offsets[i], SHAPE_FOLLOW)),
+      };
+    }
+    previous.current = state;
+    onOutlineRef.current({
+      points: state.offsets.map((o, i) => o + (i % 2 === 0 ? state.cx : state.cy)),
+    });
   }, []);
 
   useEffect(() => {

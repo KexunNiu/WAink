@@ -29,10 +29,11 @@ import { VehicleCard } from '@/components/vehicle-card';
 import { VehicleWrap } from '@/components/vehicle-wrap';
 import { ZoomSlider } from '@/components/zoom-slider';
 import { correctScan, countToday, savePrice, saveScan } from '@/db/collection';
-import { aimFeedback, feedback, prepareFeedback } from '@/feedback';
+import { feedback, prepareFeedback } from '@/feedback';
 import { carName, formatMoney, rarityFor, rollAccess, type Access } from '@/game/stats';
 import { priceFor, type PriceQuote } from '@/pricing';
 import { compressPhoto, type CompressedPhoto } from '@/scan/capture';
+import { useSpringPress } from '@/scan/use-spring-press';
 import { pinchZoom, toCameraZoom } from '@/scan/zoom';
 import { Colors, Radius, Rarity, Spacing, Type } from '@/theme';
 
@@ -40,7 +41,7 @@ type Phase = 'idle' | 'scanning' | 'done' | 'error';
 
 // 扫描动画至少播放这么久，识别再快也让动画完整走一遍
 const MIN_SCAN_MS = 1200;
-// 按住这么久才算瞄准，短按不会误拍
+// 按住这么久才算瞄准，短按不会误拍。和 use-spring-press 的第一下震动对齐
 const AIM_DELAY_MS = 250;
 
 export default function ScanScreen() {
@@ -86,16 +87,16 @@ export default function ScanScreen() {
     }, []),
   );
 
-  // 瞄准框轻微呼吸，按住时收紧
+  // 瞄准框轻微呼吸，按住时跟着按钮的弹簧一起收紧
   const scale = useSharedValue(1);
   useEffect(() => {
     scale.value = withRepeat(withTiming(1.03, { duration: 1200, easing: Easing.inOut(Easing.quad) }), -1, true);
   }, [scale]);
-  const squeeze = useSharedValue(1);
-  useEffect(() => {
-    squeeze.value = withTiming(aiming ? 0.88 : 1, { duration: 180 });
-  }, [aiming, squeeze]);
-  const reticleStyle = useAnimatedStyle(() => ({ transform: [{ scale: scale.value * squeeze.value }] }));
+  const { tension, press, release } = useSpringPress();
+  const reticleStyle = useAnimatedStyle(() => ({ transform: [{ scale: scale.value * (1 - 0.16 * tension.value) }] }));
+  // 外圈压得少、中间压得多，看起来是往里按
+  const ringStyle = useAnimatedStyle(() => ({ transform: [{ scale: 1 - 0.1 * tension.value }] }));
+  const coreStyle = useAnimatedStyle(() => ({ transform: [{ scale: 1 - 0.28 * tension.value }] }));
 
   function handlePinch(e: GestureResponderEvent) {
     const distance = touchDistance(e);
@@ -121,11 +122,11 @@ export default function ScanScreen() {
   function startAiming() {
     setAiming(true);
     setShowHoldTip(false);
-    aimFeedback();
   }
 
   /** 松手拍照 */
-  async function releaseAim() {
+  async function handlePressOut() {
+    release();
     if (!aiming) return;
     setAiming(false);
     if (!cameraRef.current || !cameraReady || !isFocused) return;
@@ -407,25 +408,28 @@ export default function ScanScreen() {
           // 其他状态下按久一点也要当普通点击，所以只在取景时响应长按
           onLongPress={phase === 'idle' ? startAiming : undefined}
           delayLongPress={AIM_DELAY_MS}
-          onPressOut={releaseAim}
+          onPressIn={() => press(phase === 'idle')}
+          onPressOut={handlePressOut}
           // 对准时手指难免滑开按钮，不算松手
           pressRetentionOffset={400}
           disabled={!canPress}
-          style={({ pressed }) => [
-            styles.scanButton,
-            pressed && { opacity: 0.7 },
-            !canPress && { opacity: 0.35 },
-            phase === 'scanning' && { borderColor: Colors.sky, shadowColor: Colors.sky },
-          ]}
           accessibilityRole="button"
           accessibilityLabel={phase === 'idle' ? '按住对准，松开扫描' : phase === 'scanning' ? '取消扫描' : '继续扫描'}>
-          {phase === 'scanning' ? (
-            <ActivityIndicator color={Colors.sky} size="large" />
-          ) : (
-            <View style={[styles.scanButtonInner, phase !== 'idle' && styles.scanButtonReset]}>
-              <IconGradientFill />
-            </View>
-          )}
+          <Animated.View
+            style={[
+              styles.scanButton,
+              !canPress && { opacity: 0.35 },
+              phase === 'scanning' && { borderColor: Colors.sky, shadowColor: Colors.sky },
+              ringStyle,
+            ]}>
+            {phase === 'scanning' ? (
+              <ActivityIndicator color={Colors.sky} size="large" />
+            ) : (
+              <Animated.View style={[styles.scanButtonInner, phase !== 'idle' && styles.scanButtonReset, coreStyle]}>
+                <IconGradientFill />
+              </Animated.View>
+            )}
+          </Animated.View>
         </Pressable>
         <View style={styles.thumbSpacer} />
       </View>

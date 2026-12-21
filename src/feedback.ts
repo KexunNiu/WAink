@@ -6,12 +6,33 @@ import { isFeedbackOn } from '@/settings/preferences';
 
 // 扫描各阶段的音效和震动。音效由 scripts/make-sounds.mjs 生成。
 
-const { impactAsync, notificationAsync, ImpactFeedbackStyle, NotificationFeedbackType } = Haptics;
+const {
+  impactAsync,
+  notificationAsync,
+  performAndroidHapticsAsync,
+  AndroidHaptics,
+  ImpactFeedbackStyle,
+  NotificationFeedbackType,
+} = Haptics;
+
+/** Android 的 impactAsync 是用马达模拟的，短促的力度要用系统自带的震感才清脆 */
+function tap(ios: Haptics.ImpactFeedbackStyle, android: Haptics.AndroidHaptics) {
+  return Platform.OS === 'android' ? performAndroidHapticsAsync(android) : impactAsync(ios);
+}
+
+// 由轻到重。Android 只选了所有系统版本都有的几种
+const TENSION = [
+  () => tap(ImpactFeedbackStyle.Soft, AndroidHaptics.Clock_Tick),
+  () => tap(ImpactFeedbackStyle.Light, AndroidHaptics.Keyboard_Tap),
+  () => tap(ImpactFeedbackStyle.Medium, AndroidHaptics.Context_Click),
+  () => tap(ImpactFeedbackStyle.Heavy, AndroidHaptics.Long_Press),
+] as const;
 
 const EVENTS = {
   scan: {
     sound: require('../assets/sounds/scan.wav'),
-    haptic: () => impactAsync(ImpactFeedbackStyle.Light),
+    // 松手弹开的那一下，要干脆
+    haptic: () => tap(ImpactFeedbackStyle.Rigid, AndroidHaptics.Long_Press),
   },
   found: {
     sound: require('../assets/sounds/found.wav'),
@@ -48,9 +69,9 @@ export function prepareFeedback() {
   }
 }
 
-/** 按住到位、进入瞄准时轻震一下，没有音效 */
-export function aimFeedback() {
-  if (isFeedbackOn('haptics') && Platform.OS !== 'web') Haptics.selectionAsync().catch(() => {});
+/** 按住扫描按钮、弹簧压紧途中的一格震动，没有音效 */
+export function tensionTick(strength: 0 | 1 | 2 | 3) {
+  if (isFeedbackOn('haptics') && Platform.OS !== 'web') TENSION[strength]().catch(() => {});
 }
 
 /** 音效和震动都是锦上添花，出错就算了 */

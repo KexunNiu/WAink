@@ -3,9 +3,6 @@ const { getDefaultConfig } = require('expo/metro-config');
 
 const config = getDefaultConfig(__dirname);
 
-// 手机端车辆分割模型（.tflite）作为资源文件打包
-config.resolver.assetExts.push('tflite');
-
 // @anthropic-ai/sdk 的 ESM 版本（.mjs）内部有循环引用，在手机端（Hermes）
 // 会变成 "Cannot read property 'BetaToolRunner' of undefined"。
 // 对这个包强制走 CommonJS 版本（index.js），CJS 的导出是延迟取值，不受循环引用影响。

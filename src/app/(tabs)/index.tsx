@@ -13,13 +13,11 @@ import Animated, {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { describeRecognitionError, MissingKeyError, recognizeVehicle, type Recognition } from '@/ai/recognize';
-import { LiveWrap } from '@/components/live-wrap';
 import { ScanOverlay } from '@/components/scan-overlay';
 import { ScreenHeader } from '@/components/ui';
 import { VehicleWrap } from '@/components/vehicle-wrap';
 import { formatUsd, rarityFor } from '@/game/stats';
 import { compressPhoto, type CompressedPhoto } from '@/scan/capture';
-import { LiveCamera, type LiveCameraHandle, type LiveOutline } from '@/scan/live-support';
 import { Colors, Radius, Rarity, Spacing, Type } from '@/theme';
 
 type Phase = 'idle' | 'scanning' | 'done' | 'error';
@@ -35,10 +33,6 @@ export default function ScanScreen() {
   const [permission, requestPermission] = useCameraPermissions();
   const isFocused = useIsFocused();
   const cameraRef = useRef<CameraView>(null);
-  const liveRef = useRef<LiveCameraHandle>(null);
-  // 安卓开发版：取景时实时包车；Expo Go / iPhone：拍照后再由 AI 给轮廓
-  const [liveOutline, setLiveOutline] = useState<LiveOutline | null>(null);
-  const [liveError, setLiveError] = useState<string | null>(null);
 
   const [cameraReady, setCameraReady] = useState(false);
   const [phase, setPhase] = useState<Phase>('idle');
@@ -63,8 +57,7 @@ export default function ScanScreen() {
       reset();
       return;
     }
-    if (!cameraReady || !isFocused) return;
-    if (LiveCamera ? !liveRef.current : !cameraRef.current) return;
+    if (!cameraRef.current || !cameraReady || !isFocused) return;
 
     setPhase('scanning');
     setError(null);
@@ -72,9 +65,7 @@ export default function ScanScreen() {
     const minDelay = new Promise((r) => setTimeout(r, MIN_SCAN_MS));
 
     try {
-      const shot = LiveCamera
-        ? await liveRef.current!.capture()
-        : await cameraRef.current!.takePictureAsync({ quality: 0.9, shutterSound: false });
+      const shot = await cameraRef.current.takePictureAsync({ quality: 0.9, shutterSound: false });
       setFrozenUri(shot.uri);
       const compressed = await compressPhoto(shot);
       setPhoto(compressed);
@@ -129,33 +120,18 @@ export default function ScanScreen() {
           />
         ) : (
           <>
-            {LiveCamera ? (
-              <LiveCamera
-                ref={liveRef}
-                isActive={isFocused}
-                detect={isFocused && phase === 'idle'}
-                onReady={() => setCameraReady(true)}
-                onOutline={setLiveOutline}
-                onError={setLiveError}
+            {isFocused && (
+              <CameraView
+                ref={cameraRef}
+                style={StyleSheet.absoluteFill}
+                facing="back"
+                animateShutter={false}
+                onCameraReady={() => setCameraReady(true)}
               />
-            ) : (
-              isFocused && (
-                <CameraView
-                  ref={cameraRef}
-                  style={StyleSheet.absoluteFill}
-                  facing="back"
-                  animateShutter={false}
-                  onCameraReady={() => setCameraReady(true)}
-                />
-              )
             )}
             {frozenUri && <Image source={{ uri: frozenUri }} style={StyleSheet.absoluteFill} resizeMode="cover" />}
 
-            {LiveCamera && phase === 'idle' && (
-              <LiveWrap points={liveOutline?.points ?? null} width={viewport.width} height={viewport.height} />
-            )}
-
-            {phase === 'idle' && !liveOutline && (
+            {phase === 'idle' && (
               <View style={styles.center} pointerEvents="none">
                 <Animated.View style={[styles.reticle, reticleStyle]}>
                   <View style={[styles.corner, styles.tl]} />
@@ -164,13 +140,6 @@ export default function ScanScreen() {
                   <View style={[styles.corner, styles.br]} />
                 </Animated.View>
                 <Text style={styles.hint}>对准一辆车</Text>
-                {liveError && <Text style={styles.liveError}>{liveError}</Text>}
-              </View>
-            )}
-
-            {phase === 'idle' && liveOutline && (
-              <View style={styles.lockBadge} pointerEvents="none">
-                <Text style={styles.lockText}>TARGET LOCKED · 按下识别</Text>
               </View>
             )}
 
@@ -296,19 +265,6 @@ const styles = StyleSheet.create({
     textShadowColor: '#000',
     textShadowRadius: 6,
   },
-  liveError: { color: Colors.danger, fontSize: 12, marginTop: Spacing.sm, paddingHorizontal: Spacing.xl, textAlign: 'center' },
-  lockBadge: {
-    position: 'absolute',
-    bottom: Spacing.lg,
-    alignSelf: 'center',
-    paddingVertical: Spacing.xs,
-    paddingHorizontal: Spacing.md,
-    borderRadius: Radius.pill,
-    backgroundColor: 'rgba(11, 11, 16, 0.8)',
-    borderWidth: 1,
-    borderColor: Colors.scanGreen,
-  },
-  lockText: { color: Colors.scanGreen, fontWeight: '900', fontSize: 12, letterSpacing: 2 },
   resultChip: {
     position: 'absolute',
     left: Spacing.lg,

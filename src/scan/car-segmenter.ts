@@ -18,13 +18,17 @@ export const RAY_COUNT = 40;
 const MIN_AREA_RATIO = 0.015;
 
 /**
- * 一个格子只要“是车”的概率（softmax 后 bus+car）超过这个值就算车。
- * 比 argmax 宽松得多：夜里、反光、深色车身时模型常常只有车身中间能赢过背景，边缘概率只有 0.2~0.4。
+ * 两档阈值（softmax 后 bus+car 的概率）：
+ * - 种子：模型很确定是车的格子，决定“车在哪”；
+ * - 边缘：模型有点觉得是车的格子，只有挨着种子、且离种子不远时才并进来。
+ * 单用低阈值会把屏幕摩尔纹、暗处整片背景都当成车；单用高阈值夜里只剩车身中间一块。
  */
-const VEHICLE_PROB = 0.2;
-
-/** 膨胀半径（格）：把被灯光、车牌、反光切碎的几块车身连成一整块 */
-const DILATE = 2;
+const SEED_PROB = 0.5;
+const EDGE_PROB = 0.25;
+/** 边缘最多从种子往外长几格（1 格 = 模型输入的 4 像素，约画面 1.6%，5 格约 8%） */
+const MAX_GROW = 5;
+/** 种子之间隔着不超过这么多格就算同一辆车（车牌、车灯、反光会把车身切开） */
+const SEED_GAP = 2;
 
 /**
  * 把相机给的 0~1 RGB 浮点数原地变换成模型要的 [-1, 1]。
@@ -39,15 +43,18 @@ export function normalizeInput(pixels: Float32Array): void {
  * 轮廓点是 [0, 1] 的归一化坐标（相对于模型输入的正方形），按顺时针排列；
  * 没有车时返回 null。
  *
+ * 注意：不要拆出辅助函数。worklet 插件会把函数声明改成不会提升的常量，
+ * 写在后面的函数在帧线程里是 undefined。
+ *
  * @param logits 模型输出，形状 [1, 257, 257, 21]
  */
 export function extractVehicleOutline(logits: Float32Array): number[] | null {
   'worklet';
   const cells = GRID * GRID;
-  const mask = new Uint8Array(cells);
 
-  // 1. 网格上每个点算“是车”的概率，超过阈值就算车
-  let any = false;
+  // 1. 每个格子“是车”的概率
+  const prob = new Float32Array(cells);
+  let anySeed = false;
   for (let gy = 0; gy < GRID; gy++) {
     for (let gx = 0; gx < GRID; gx++) {
       const base = (gy * STRIDE * SEG_SIZE + gx * STRIDE) * NUM_CLASSES;
@@ -55,87 +62,111 @@ export function extractVehicleOutline(logits: Float32Array): number[] | null {
       for (let c = 1; c < NUM_CLASSES; c++) if (logits[base + c] > top) top = logits[base + c];
       let total = 0;
       for (let c = 0; c < NUM_CLASSES; c++) total += Math.exp(logits[base + c] - top);
-      const vehicle =
-        Math.exp(logits[base + VEHICLE_CLASSES[0]] - top) +
-        Math.exp(logits[base + VEHICLE_CLASSES[1]] - top);
-      if (vehicle / total >= VEHICLE_PROB) {
-        mask[gy * GRID + gx] = 1;
-        any = true;
-      }
+      const p =
+        (Math.exp(logits[base + VEHICLE_CLASSES[0]] - top) + Math.exp(logits[base + VEHICLE_CLASSES[1]] - top)) /
+        total;
+      prob[gy * GRID + gx] = p;
+      if (p >= SEED_PROB) anySeed = true;
     }
   }
-  if (!any) return null;
+  if (!anySeed) return null;
 
-  // 1b. 膨胀：碎块连起来（之后打射线时再往回收 DILATE 格，轮廓大小不变）
-  const grown = new Uint8Array(cells);
+  // 2. 种子膨胀 SEED_GAP 格，只用来判断哪些种子属于同一辆车
+  const bridged = new Uint8Array(cells);
   for (let gy = 0; gy < GRID; gy++) {
     for (let gx = 0; gx < GRID; gx++) {
-      if (mask[gy * GRID + gx] === 0) continue;
-      const y0 = Math.max(0, gy - DILATE);
-      const y1 = Math.min(GRID - 1, gy + DILATE);
-      const x0 = Math.max(0, gx - DILATE);
-      const x1 = Math.min(GRID - 1, gx + DILATE);
-      for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) grown[y * GRID + x] = 1;
+      if (prob[gy * GRID + gx] < SEED_PROB) continue;
+      const y0 = Math.max(0, gy - SEED_GAP);
+      const y1 = Math.min(GRID - 1, gy + SEED_GAP);
+      const x0 = Math.max(0, gx - SEED_GAP);
+      const x1 = Math.min(GRID - 1, gx + SEED_GAP);
+      for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) bridged[y * GRID + x] = 1;
     }
   }
 
-  // 2. 找最大的连通块（画面里有好几辆车时，只包最大的那辆）
+  // 3. 连通块，按里面真正的种子格数挑最大的那辆车
   const label = new Int32Array(cells);
   const queue = new Int32Array(cells);
   let bestLabel = 0;
-  let bestSize = 0;
+  let bestSeeds = 0;
   let next = 1;
   for (let start = 0; start < cells; start++) {
-    if (grown[start] === 0 || label[start] !== 0) continue;
+    if (bridged[start] === 0 || label[start] !== 0) continue;
     const id = next++;
     let head = 0;
     let tail = 0;
+    let seeds = 0;
     queue[tail++] = start;
     label[start] = id;
     while (head < tail) {
       const cell = queue[head++];
+      if (prob[cell] >= SEED_PROB) seeds++;
       const x = cell % GRID;
       const y = (cell - x) / GRID;
-      if (x > 0 && grown[cell - 1] === 1 && label[cell - 1] === 0) {
+      if (x > 0 && bridged[cell - 1] === 1 && label[cell - 1] === 0) {
         label[cell - 1] = id;
         queue[tail++] = cell - 1;
       }
-      if (x < GRID - 1 && grown[cell + 1] === 1 && label[cell + 1] === 0) {
+      if (x < GRID - 1 && bridged[cell + 1] === 1 && label[cell + 1] === 0) {
         label[cell + 1] = id;
         queue[tail++] = cell + 1;
       }
-      if (y > 0 && grown[cell - GRID] === 1 && label[cell - GRID] === 0) {
+      if (y > 0 && bridged[cell - GRID] === 1 && label[cell - GRID] === 0) {
         label[cell - GRID] = id;
         queue[tail++] = cell - GRID;
       }
-      if (y < GRID - 1 && grown[cell + GRID] === 1 && label[cell + GRID] === 0) {
+      if (y < GRID - 1 && bridged[cell + GRID] === 1 && label[cell + GRID] === 0) {
         label[cell + GRID] = id;
         queue[tail++] = cell + GRID;
       }
     }
-    if (tail > bestSize) {
-      bestSize = tail;
+    if (seeds > bestSeeds) {
+      bestSeeds = seeds;
       bestLabel = id;
     }
   }
-  // 面积按膨胀前的真实车身格子算
-  let realSize = 0;
-  for (let cell = 0; cell < cells; cell++) if (label[cell] === bestLabel && mask[cell] === 1) realSize++;
-  if (realSize < cells * MIN_AREA_RATIO) return null;
+  if (bestSeeds < cells * MIN_AREA_RATIO) return null;
 
-  // 3. 这辆车的中心
+  // 4. 车身 = 这辆车的种子 + 从种子往外最多长 MAX_GROW 格的边缘格子
+  const body = new Uint8Array(cells);
+  const dist = new Int32Array(cells);
+  let head = 0;
+  let tail = 0;
+  for (let cell = 0; cell < cells; cell++) {
+    if (label[cell] === bestLabel && prob[cell] >= SEED_PROB) {
+      body[cell] = 1;
+      queue[tail++] = cell;
+    }
+  }
+  while (head < tail) {
+    const cell = queue[head++];
+    if (dist[cell] >= MAX_GROW) continue;
+    const x = cell % GRID;
+    const y = (cell - x) / GRID;
+    for (let k = 0; k < 4; k++) {
+      const n = k === 0 ? (x > 0 ? cell - 1 : -1) : k === 1 ? (x < GRID - 1 ? cell + 1 : -1) : k === 2 ? (y > 0 ? cell - GRID : -1) : y < GRID - 1 ? cell + GRID : -1;
+      if (n < 0 || body[n] === 1 || prob[n] < EDGE_PROB) continue;
+      body[n] = 1;
+      dist[n] = dist[cell] + 1;
+      queue[tail++] = n;
+    }
+  }
+
+  // 5. 车身中心
   let sumX = 0;
   let sumY = 0;
+  let size = 0;
   for (let cell = 0; cell < cells; cell++) {
-    if (label[cell] !== bestLabel) continue;
+    if (body[cell] === 0) continue;
     const x = cell % GRID;
     sumX += x;
     sumY += (cell - x) / GRID;
+    size++;
   }
-  const cx = sumX / bestSize;
-  const cy = sumY / bestSize;
+  const cx = sumX / size;
+  const cy = sumY / size;
 
-  // 4. 从中心向外打射线，每条记下最远的车身格子 → 星形轮廓
+  // 6. 从中心向外打射线，每条记下最远的车身格子 → 星形轮廓
   //    车身基本是“从中心看得到所有边缘”的形状，射线法够用，也让前后帧的点一一对应，方便平滑
   const out: number[] = new Array(RAY_COUNT * 2);
   const maxR = GRID * 1.5;
@@ -149,11 +180,10 @@ export function extractVehicleOutline(logits: Float32Array): number[] | null {
       const x = Math.round(cx + dx * r);
       const y = Math.round(cy + dy * r);
       if (x < 0 || y < 0 || x >= GRID || y >= GRID) break;
-      if (label[y * GRID + x] === bestLabel) far = r;
+      if (body[y * GRID + x] === 1) far = r;
     }
-    // 收回膨胀的那几格，再往外放半格，让光边落在车身边缘而不是压在车身上
-    const reach = Math.max(0, far - DILATE + 0.5);
-    // 不调用其他辅助函数：worklet 插件会把函数声明改成不会提升的常量，写在后面的函数在帧线程里是 undefined
+    // 往外放半格，让光边落在车身边缘而不是压在车身上
+    const reach = far + 0.5;
     out[i * 2] = Math.min(1, Math.max(0, (cx + dx * reach + 0.5) / GRID));
     out[i * 2 + 1] = Math.min(1, Math.max(0, (cy + dy * reach + 0.5) / GRID));
   }

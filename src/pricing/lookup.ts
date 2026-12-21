@@ -32,14 +32,13 @@ export interface PriceDeps {
 const MIN_LISTINGS = 3;
 const CACHE_MS = 24 * 60 * 60 * 1000;
 
+export function estimateQuote(aiEstimateUsd: number, message: string): EstimateQuote {
+  return { source: 'estimate', currency: 'USD', median: Math.max(0, aiEstimateUsd), message };
+}
+
 export async function lookupPrice(car: CarQuery, aiEstimateUsd: number, deps: PriceDeps): Promise<PriceQuote> {
   const now = deps.now ?? Date.now;
-  const estimate = (message: string): EstimateQuote => ({
-    source: 'estimate',
-    currency: 'USD',
-    median: Math.max(0, aiEstimateUsd),
-    message,
-  });
+  const estimate = (message: string) => estimateQuote(aiEstimateUsd, message);
 
   if (!deps.apiKey) return estimate('在设置里填 MarketCheck Key 后可查市场价');
   if (!car.make || !car.model) return estimate('车型不够明确，查不了市场价');

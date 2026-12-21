@@ -17,6 +17,7 @@ import { ScanOverlay } from '@/components/scan-overlay';
 import { ScreenHeader } from '@/components/ui';
 import { VehicleCard } from '@/components/vehicle-card';
 import { VehicleWrap } from '@/components/vehicle-wrap';
+import { countToday, savePrice, saveScan } from '@/db/collection';
 import { formatMoney, rarityFor, rollAccess, type Access } from '@/game/stats';
 import { priceFor, type PriceQuote } from '@/pricing';
 import { compressPhoto, type CompressedPhoto } from '@/scan/capture';
@@ -45,11 +46,19 @@ export default function ScanScreen() {
   const [price, setPrice] = useState<PriceQuote | null>(null);
   const [access, setAccess] = useState<Access>('LOCKED');
   const [cardOpen, setCardOpen] = useState(false);
+  // 入库结果；null 表示还在存
+  const [saved, setSaved] = useState<{ count: number } | 'failed' | null>(null);
+  // 左下角缩略图对应的车，点进去看详情
+  const [lastCarId, setLastCarId] = useState<string | null>(null);
   // 每次扫描 / 重置加一，迟到的查价结果据此丢弃
   const scanId = useRef(0);
   const [viewport, setViewport] = useState({ width: 0, height: 0 });
   const [todayCount, setTodayCount] = useState(0);
   const router = useRouter();
+
+  useEffect(() => {
+    countToday().then(setTodayCount, () => {});
+  }, []);
 
   // 瞄准框轻微呼吸
   const scale = useSharedValue(1);
@@ -77,6 +86,7 @@ export default function ScanScreen() {
       setFrozenUri(shot.uri);
       const compressed = await compressPhoto(shot);
       setPhoto(compressed);
+      setLastCarId(null);
       const recognition = await recognizeVehicle(compressed);
       await minDelay;
 
@@ -89,14 +99,28 @@ export default function ScanScreen() {
 
       setResult(recognition);
       setPrice(null);
-      setAccess(rollAccess());
+      setSaved(null);
+      const door = rollAccess();
+      setAccess(door);
       setTodayCount((n) => n + 1);
       setPhase('done');
       haptic(() => Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success));
 
-      // 先亮结果，价格查到了再补上
+      // 先亮结果，入库和查价在后台做。用户提前开始下一次扫描也照样存完。
+      const saving = saveScan(recognition, compressed.uri, door);
+      saving.then(
+        ({ carId, count }) => {
+          if (scanId.current === id) setSaved({ count });
+          setLastCarId(carId);
+          if (count === 1) haptic(() => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy));
+        },
+        () => {
+          if (scanId.current === id) setSaved('failed');
+        },
+      );
       priceFor(recognition.raw).then((quote) => {
         if (scanId.current === id) setPrice(quote);
+        saving.then((scan) => savePrice(scan.id, quote)).catch(() => {});
       });
     } catch (e) {
       await minDelay;
@@ -180,9 +204,18 @@ export default function ScanScreen() {
                   accent={accent}
                 />
                 <View style={[styles.resultChip, { borderColor: accent }]}>
-                  <Text style={[styles.resultTitle, { color: accent }]}>
-                    {raw.confidence < 0.5 ? 'UNVERIFIED' : 'VEHICLE IDENTIFIED'}
-                  </Text>
+                  <View style={styles.resultHead}>
+                    <Text style={[styles.resultTitle, { color: accent }]}>
+                      {raw.confidence < 0.5 ? 'UNVERIFIED' : 'VEHICLE IDENTIFIED'}
+                    </Text>
+                    {saved === 'failed' ? (
+                      <Text style={[styles.resultSaved, { color: Colors.danger }]}>没存进图鉴</Text>
+                    ) : saved?.count === 1 ? (
+                      <Text style={[styles.resultSaved, styles.resultNew]}>NEW!</Text>
+                    ) : saved ? (
+                      <Text style={styles.resultSaved}>已收集 ×{saved.count}</Text>
+                    ) : null}
+                  </View>
                   <Text style={styles.resultName} numberOfLines={1}>
                     {raw.make} {raw.model}
                   </Text>
@@ -199,6 +232,7 @@ export default function ScanScreen() {
                   photoUri={photo?.uri ?? null}
                   price={price}
                   access={access}
+                  isNew={saved !== 'failed' && saved?.count === 1}
                   onClose={() => setCardOpen(false)}
                 />
               </>
@@ -226,7 +260,13 @@ export default function ScanScreen() {
 
       <View style={styles.controls}>
         {photo ? (
-          <Image source={{ uri: photo.uri }} style={styles.thumb} />
+          <Pressable
+            disabled={!lastCarId || phase === 'scanning'}
+            onPress={() => lastCarId && router.push({ pathname: '/car/[id]', params: { id: lastCarId } })}
+            accessibilityRole="button"
+            accessibilityLabel="查看最近扫描的车">
+            <Image source={{ uri: photo.uri }} style={styles.thumb} />
+          </Pressable>
         ) : (
           <View style={styles.thumb} />
         )}
@@ -309,6 +349,17 @@ const styles = StyleSheet.create({
     padding: Spacing.lg,
   },
   resultTitle: { color: Colors.scanGreen, fontSize: 16, fontWeight: '900', letterSpacing: 3 },
+  resultHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: Spacing.sm },
+  resultSaved: { color: Colors.textMuted, fontSize: 12, fontWeight: '800' },
+  resultNew: {
+    color: Colors.text,
+    backgroundColor: Colors.neonPink,
+    paddingHorizontal: Spacing.sm,
+    paddingVertical: 2,
+    borderRadius: Radius.sm,
+    overflow: 'hidden',
+    letterSpacing: 1,
+  },
   resultName: { ...Type.heading, marginTop: Spacing.xs, textTransform: 'uppercase' },
   resultMeta: { ...Type.mono, fontSize: 13, color: Colors.textMuted, marginTop: 2 },
   chipButton: {

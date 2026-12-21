@@ -5,7 +5,7 @@
 > v0.2：加入多厂商（Anthropic / OpenAI / Gemini / DeepSeek）、API Key 入口、模型切换与弃用模型自动下线。
 
 > 自用的 GTA6 风格 WAiNK 扫车 app。拍一辆真车 → AI 识别 → 弹出游戏风格的车辆卡片 → 收进图鉴。
-> 状态：M1–M4 已写完，M4 待真机验证；M3.5、M5、M6 未做。日期：2026-12-20
+> 状态：M1–M5 已写完，M4 / M5 待真机验证；M3.5、M6 未做。价格工具暂时不填 Key，用 AI 估价，入口保留。日期：2026-12-20
 
 ---
 
@@ -111,20 +111,20 @@
 │  速度 ■■■■■□  加速 ■■■■■■     │
 │  操控 ■■■■■□  刹车 ■■■■□□     │
 ├──────────────────────────────┤
-│   [ 保存到图鉴 ]   [ 重扫 ]    │
+│           [ 关闭 ]            │
 └──────────────────────────────┘
 ```
 - 首次收集：右上角 "NEW!" 标签 + 卡片边框发光
 - 数值从 0 滚动到目标值（0.6 秒）
 - 价格下面写明来源：市场价标地区、车源数量和查询日期；没有市场价时标"AI 估价"和原因
 - 最多列 3 条在售车源（标题、里程、城市、价格），点开跳到车商网页
-- 实际排版里价格区放在 ACCESS 上面；"保存到图鉴"在 M5 加
+- 实际排版里价格区放在 ACCESS 上面；扫描成功后自动存进图鉴，不需要手动保存
 
 ### 4.3 图鉴页
-- 顶部进度条：`已收集 37 / ∞` 与稀有度分布（普通 / 少见 / 稀有 / 史诗 / 传说）
+- 顶部：已收集款数与稀有度分布（普通 / 少见 / 稀有 / 史诗 / 传说），点某一档就按它筛选
 - 筛选：品牌、车身类型、稀有度；排序：最近扫描 / 估价 / 稀有度
 - 网格展示（2 列），每格：照片缩略图 + 车型名 + 稀有度色条
-- 点进去 = 车辆详情页（大卡片 + 历次扫描照片列表 + 首次扫描时间）
+- 点进去 = 车辆详情页（大卡片 + 历次扫描照片，点照片切换到那一次 + 首次扫描时间），可以删除这款车
 
 ### 4.4 设置页
 
@@ -358,42 +358,22 @@ interface ProviderConfig { apiKey: string; baseUrl?: string; }
 
 ## 8. 数据模型
 
-```ts
-// 一个车型（图鉴里的一格）
-interface CarModel {
-  id: string;              // 规范化后的 "porsche_911-carrera"
-  make: string;
-  model: string;
-  generation?: string;
-  bodyType: string;
-  price: PriceQuote;           // 最近一次的价格，含来源、币种和时间（7.5）
-  securityLevel: 1 | 2 | 3 | 4 | 5;
-  hasTracker: boolean;
-  performance: { speed: number; acceleration: number; handling: number; braking: number };
-  rarity: 'common' | 'uncommon' | 'rare' | 'epic' | 'legendary';
-  firstScannedAt: number;
-  scanCount: number;
-  coverPhotoUri: string;
-}
+SQLite 只有一张表 `scans`，每次成功的扫描一行。图鉴里的一格（一款车）由 `car_id` 分组得到，所以次数、首次时间、封面不会和扫描记录对不上。代码在 `src/db/collection.ts`。
 
-// 每一次扫描
-interface Scan {
-  id: string;
-  carModelId: string | null;   // 非车辆 / 失败时为 null
-  photoUri: string;
-  color?: string;
-  confidence: number;
-  access: 'LOCKED' | 'UNLOCKED';
-  scannedAt: number;
-  lat?: number;                // 预留：以后做地图
-  lng?: number;
-  provider: ProviderId;        // 这次用的哪家
-  modelId: string;             // 这次用的哪个模型（方便对比各家准确度）
-  rawResult: string;           // AI 原始 JSON，方便调试
-}
-```
+| 列 | 内容 |
+|---|---|
+| `id` | 自增编号 |
+| `car_id` | 车系名转成的编号，如 `audi-q8`。用查价的车系名而不是 AI 写的型号，这样 "Q8" 和 "Q8 55 TFSI" 算同一款；同车系的不同代也算同一款 |
+| `photo` | 照片文件名。文件在 app 私有目录 `scans/`，只记文件名是因为 iOS 更新 app 后绝对路径会变 |
+| `raw` | AI 原始 JSON |
+| `price` | 价格工具的结果（7.5）。先入库，查完价再补上；没补上就用 AI 估价 |
+| `access` | LOCKED / UNLOCKED |
+| `provider` / `model` | 这次用的哪家、哪个模型 |
+| `scanned_at` | 时间 |
 
-SQLite 两张表：`car_models`、`scans`。照片存在 `documentDirectory/scans/{scanId}.jpg`。
+- 图鉴里的封面、价格和稀有度取最近一次扫描；稀有度是读取时算的，改分档规则不用迁移数据
+- 扫描失败或没扫到车不入库
+- 地区设置和价格缓存在 localStorage，API Key 在 SecureStore
 
 ---
 
@@ -420,7 +400,7 @@ WAink/
 │  ├─ pricing/               # 价格工具：marketcheck.ts 请求，lookup.ts 缓存和兜底
 │  ├─ settings/preferences.ts # 地区设置、价格缓存（localStorage，由 expo-sqlite 提供）
 │  ├─ game/stats.ts          # 稀有度、上牌费、追踪器、稳定随机
-│  ├─ db/                    # SQLite 读写
+│  ├─ db/                    # collection.ts 图鉴读写，photos.ts 照片文件
 │  ├─ components/            # VehicleCard、ScanOverlay、StatBar…
 │  └─ theme.ts               # 颜色、字体
 └─ DESIGN.md
@@ -438,7 +418,7 @@ WAink/
 | M3.5 多厂商 | OpenAI / Gemini / DeepSeek 适配器、模型列表合并、弃用兜底 | 四家都能切换并识别；停用模型不出现 |
 | M4 卡片 | 卡片 UI、字段规则、数字滚动、二手车价格工具 | 扫完能打开完整卡片，看到市场价和来源 |
 | M5 图鉴 | SQLite 存储、网格、筛选、详情页 | 扫过的车都能在图鉴里找到 |
-| M6 打磨 | 音效、NEW! 特效、错误提示、边界情况 | 日常可用 |
+| M6 打磨 | 音效、NEW! 特效、置信度低时手动改车型、清空 / 导出图鉴、边界情况 | 日常可用 |
 
 ---
 

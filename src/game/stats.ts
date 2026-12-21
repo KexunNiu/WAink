@@ -3,12 +3,16 @@ import type { RarityId } from '@/theme';
 
 // 卡片字段规则（DESIGN.md 第 6 节）
 
-// 只用来给稀有度分档，不用于显示价格，所以固定值就够了
+// 只用来给稀有度分档和排序，不用于显示价格，所以固定值就够了
 const USD_PER: Record<Currency, number> = { USD: 1, CAD: 0.72 };
+
+export function usdValue(value: number, currency: Currency): number {
+  return value * USD_PER[currency];
+}
 
 /** 按价格分稀有度，经典 / 限量车升一档 */
 export function rarityFor(value: number, currency: Currency, classicOrLimited: boolean): RarityId {
-  const usd = value * USD_PER[currency];
+  const usd = usdValue(value, currency);
   const tiers: RarityId[] = ['common', 'uncommon', 'rare', 'epic', 'legendary'];
   let index = usd < 15_000 ? 0 : usd < 40_000 ? 1 : usd < 90_000 ? 2 : usd < 250_000 ? 3 : 4;
   if (classicOrLimited) index = Math.min(index + 1, tiers.length - 1);

@@ -30,74 +30,33 @@ import { Colors, Radius, Rarity, Spacing, Type } from '@/theme';
 const KM_PER_MILE = 1.609;
 const ROLL_MS = 600;
 
-/** 完整车辆卡片（DESIGN.md 4.2）。price 为 null 表示还在查。 */
-export function VehicleCard({
-  visible,
-  raw,
-  photoUri,
-  price,
-  access,
-  onClose,
-}: {
-  visible: boolean;
+interface VehicleDetailsProps {
   raw: RawRecognition;
   photoUri: string | null;
+  /** null 表示还在查 */
   price: PriceQuote | null;
   access: Access;
-  onClose: () => void;
-}) {
-  const security = clampLevel(raw.security_level, 5);
-  const tracker = hasTracker(raw.make, raw.model, security);
-  const rarity = price ? Rarity[rarityFor(price.median, price.currency, raw.is_classic_or_limited)] : null;
-  const accent = rarity?.color ?? Colors.neonPink;
+  isNew?: boolean;
+}
+
+function rarityOf({ raw, price }: Pick<VehicleDetailsProps, 'raw' | 'price'>) {
+  return price ? Rarity[rarityFor(price.median, price.currency, raw.is_classic_or_limited)] : null;
+}
+
+/** 扫描后从底部滑出的完整车辆卡片（DESIGN.md 4.2） */
+export function VehicleCard({
+  visible,
+  onClose,
+  ...details
+}: VehicleDetailsProps & { visible: boolean; onClose: () => void }) {
+  const accent = rarityOf(details)?.color ?? Colors.neonPink;
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <View style={styles.backdrop}>
         <SafeAreaView edges={['bottom']} style={[styles.sheet, { borderColor: accent }]}>
           <ScrollView contentContainerStyle={styles.content}>
-            <View>
-              {photoUri && <Image source={{ uri: photoUri }} style={styles.photo} resizeMode="cover" />}
-              {rarity && (
-                <View style={[styles.badge, { borderColor: accent }]}>
-                  <Text style={[styles.badgeText, { color: accent }]}>★ {rarity.label}</Text>
-                </View>
-              )}
-            </View>
-
-            <View>
-              <Text style={styles.name}>
-                {raw.make} {raw.model}
-              </Text>
-              <Text style={styles.meta}>
-                {[raw.year_range, raw.body_type, raw.color].filter(Boolean).join(' · ')}
-                {raw.confidence < 0.5 ? ' · UNVERIFIED' : ''}
-              </Text>
-            </View>
-
-            <PriceSection price={price} />
-
-            <View style={styles.section}>
-              <Row label="Access">
-                <Text style={[styles.value, { color: access === 'LOCKED' ? Colors.danger : Colors.scanGreen }]}>
-                  {access}
-                </Text>
-              </Row>
-              <Row label="Security">
-                <Bar value={security} max={5} color={accent} />
-                <Text style={styles.value}>{SECURITY_LABELS[security - 1]}</Text>
-              </Row>
-              <Row label="Tracker">
-                <Text style={styles.value}>{tracker ? 'DETECTED' : 'NONE'}</Text>
-              </Row>
-            </View>
-
-            <View style={styles.section}>
-              <Stat label="速度" value={raw.performance.speed} color={accent} />
-              <Stat label="加速" value={raw.performance.acceleration} color={accent} />
-              <Stat label="操控" value={raw.performance.handling} color={accent} />
-              <Stat label="刹车" value={raw.performance.braking} color={accent} />
-            </View>
+            <VehicleDetails {...details} />
           </ScrollView>
 
           <Pressable style={styles.close} onPress={onClose} accessibilityRole="button">
@@ -106,6 +65,66 @@ export function VehicleCard({
         </SafeAreaView>
       </View>
     </Modal>
+  );
+}
+
+/** 卡片内容，图鉴详情页也用 */
+export function VehicleDetails({ raw, photoUri, price, access, isNew }: VehicleDetailsProps) {
+  const security = clampLevel(raw.security_level, 5);
+  const tracker = hasTracker(raw.make, raw.model, security);
+  const rarity = rarityOf({ raw, price });
+  const accent = rarity?.color ?? Colors.neonPink;
+
+  return (
+    <>
+      <View>
+        {photoUri && <Image source={{ uri: photoUri }} style={styles.photo} resizeMode="cover" />}
+        {isNew && (
+          <View style={styles.newBadge}>
+            <Text style={styles.newText}>NEW!</Text>
+          </View>
+        )}
+        {rarity && (
+          <View style={[styles.badge, { borderColor: accent }]}>
+            <Text style={[styles.badgeText, { color: accent }]}>★ {rarity.label}</Text>
+          </View>
+        )}
+      </View>
+
+      <View>
+        <Text style={styles.name}>
+          {raw.make} {raw.model}
+        </Text>
+        <Text style={styles.meta}>
+          {[raw.year_range, raw.body_type, raw.color].filter(Boolean).join(' · ')}
+          {raw.confidence < 0.5 ? ' · UNVERIFIED' : ''}
+        </Text>
+      </View>
+
+      <PriceSection price={price} />
+
+      <View style={styles.section}>
+        <Row label="Access">
+          <Text style={[styles.value, { color: access === 'LOCKED' ? Colors.danger : Colors.scanGreen }]}>
+            {access}
+          </Text>
+        </Row>
+        <Row label="Security">
+          <Bar value={security} max={5} color={accent} />
+          <Text style={styles.value}>{SECURITY_LABELS[security - 1]}</Text>
+        </Row>
+        <Row label="Tracker">
+          <Text style={styles.value}>{tracker ? 'DETECTED' : 'NONE'}</Text>
+        </Row>
+      </View>
+
+      <View style={styles.section}>
+        <Stat label="速度" value={raw.performance.speed} color={accent} />
+        <Stat label="加速" value={raw.performance.acceleration} color={accent} />
+        <Stat label="操控" value={raw.performance.handling} color={accent} />
+        <Stat label="刹车" value={raw.performance.braking} color={accent} />
+      </View>
+    </>
   );
 }
 
@@ -248,6 +267,16 @@ const styles = StyleSheet.create({
     borderRadius: Radius.sm,
     backgroundColor: 'rgba(11, 11, 16, 0.85)',
   },
+  newBadge: {
+    position: 'absolute',
+    left: Spacing.sm,
+    top: Spacing.sm,
+    paddingHorizontal: Spacing.md,
+    paddingVertical: Spacing.xs,
+    borderRadius: Radius.sm,
+    backgroundColor: Colors.neonPink,
+  },
+  newText: { color: Colors.text, fontWeight: '900', letterSpacing: 2 },
   badgeText: { fontWeight: '900', letterSpacing: 2 },
   name: { ...Type.title, fontSize: 24, textTransform: 'uppercase' },
   meta: { ...Type.mono, fontSize: 13, color: Colors.textMuted, marginTop: Spacing.xs },

@@ -223,7 +223,7 @@ export default function LiveCamera({ isActive, detect, onReady, onOutline, onErr
         const started = Date.now();
         const outputs = segModel.runSync([input]);
         const elapsed = Date.now() - started;
-        if (elapsed > 1000) console.log(`[WAink] 车辆检测这一帧用了 ${elapsed} ms（第一次在 GPU 上运行会比较慢）`);
+        if (elapsed > 300) console.log(`[WAink] 车辆检测这一帧用了 ${elapsed} ms`);
         // 两个输出（检测头、掩码原型）在 TFLite 里的顺序不固定，按大小认
         let det: Float32Array | null = null;
         let proto: Float32Array | null = null;
@@ -282,7 +282,7 @@ export default function LiveCamera({ isActive, detect, onReady, onOutline, onErr
   );
 }
 
-/** 加载分割模型：优先用 GPU，不支持的手机退回 CPU */
+/** 加载分割模型（CPU） */
 function useSegmentationModel(onError?: (message: string) => void) {
   const [model, setModel] = useState<TensorflowModel | null>(null);
   const onErrorRef = useRef(onError);
@@ -295,15 +295,10 @@ function useSegmentationModel(onError?: (message: string) => void) {
     (async () => {
       try {
         const started = Date.now();
-        let m: TensorflowModel;
-        let delegate = 'GPU';
-        try {
-          m = await loadTensorflowModel(MODEL, ['android-gpu']);
-        } catch (e) {
-          console.log(`[WAink] GPU 加载模型失败，改用 CPU：${(e as Error).message}`);
-          delegate = 'CPU';
-          m = await loadTensorflowModel(MODEL, []);
-        }
+        // 用 CPU（XNNPACK）跑：YOLO 在部分安卓 GPU 上初始化会卡死整个界面（相机黑屏）
+        console.log('[WAink] 开始加载车辆检测模型（CPU）');
+        const m = await loadTensorflowModel(MODEL, []);
+        const delegate = 'CPU';
         console.log(`[WAink] 车辆检测模型已加载（${delegate}，${Date.now() - started} ms）`);
         if (!cancelled) setModel(m);
       } catch (e) {

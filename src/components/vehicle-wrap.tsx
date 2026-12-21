@@ -9,23 +9,26 @@ import Animated, {
   withSequence,
   withTiming,
 } from 'react-native-reanimated';
-import Svg, { Circle, Defs, LinearGradient, Path, RadialGradient, Stop } from 'react-native-svg';
+import Svg, { ClipPath, Defs, Ellipse, G, LinearGradient, Path, RadialGradient, Stop } from 'react-native-svg';
 
 import type { Point } from '@/ai/schema';
 import { Colors, Radius, Spacing } from '@/theme';
 
 const AnimatedPath = Animated.createAnimatedComponent(Path);
-const AnimatedCircle = Animated.createAnimatedComponent(Circle);
+const AnimatedEllipse = Animated.createAnimatedComponent(Ellipse);
 
-/** 刚扫出来时那道波浪从车中心扩散到画面边缘用多久（只播一次） */
+/** 刚扫出来时那道波浪从车中心推到车身边缘用多久（只播一次） */
 const WAVE_MS = 1700;
+/** 波浪到边时亮起的内侧光晕：多层不同宽度的描边叠出由边缘向内变淡的效果 */
+const EDGE_WIDTHS = [44, 36, 28, 20, 13, 7];
 
-/** 波浪此刻的半径和透明度：一开始淡入，扩到最外面时完全消失 */
-function waveState(progress: number, reach: number, maxOpacity: number) {
+/** 波浪此刻的大小和透明度：一开始淡入，推到车身边缘附近才淡出 */
+function waveState(progress: number, rx: number, ry: number, maxOpacity: number) {
   'worklet';
   return {
-    r: Math.max(0.1, reach * progress),
-    opacity: maxOpacity * Math.min(1, progress * 5) * (1 - progress),
+    rx: Math.max(0.1, rx * progress),
+    ry: Math.max(0.1, ry * progress),
+    opacity: maxOpacity * Math.min(1, progress * 5) * Math.min(1, Math.max(0, 1 - progress) / 0.3),
   };
 }
 
@@ -45,7 +48,7 @@ interface Props {
 
 /**
  * 包车特效：车外变暗，车身沿轮廓画出一圈淡淡的霓虹光边。
- * 刚扫出来时，一道很淡的波浪从车中心向四周扩散一次，然后消失。
+ * 刚扫出来时，一道很淡的波浪在车身内部从中心推到边缘，沿轮廓亮一圈把车包住，然后消失。
  * 轮廓来自 AI（方案 A），所以是近似形状，先平滑再绘制。
  */
 export function VehicleWrap({ outline, imageWidth, imageHeight, width, height, title, subtitle, accent }: Props) {
@@ -60,27 +63,19 @@ export function VehicleWrap({ outline, imageWidth, imageHeight, width, height, t
       y: p.y * scale + offsetY,
     }));
     const smooth = outline.length > 4 ? smoothClosed(screen, 8) : screen;
-    // 波浪的中心：轮廓点的平均
-    let cx = 0;
-    let cy = 0;
-    for (const p of smooth) {
-      cx += p.x;
-      cy += p.y;
-    }
-    cx /= smooth.length;
-    cy /= smooth.length;
-    // 波浪一直扩到画面最远的角落
-    const reach = Math.max(
-      Math.hypot(cx, cy),
-      Math.hypot(width - cx, cy),
-      Math.hypot(cx, height - cy),
-      Math.hypot(width - cx, height - cy),
-    );
+    // 波浪是和车身同比例的椭圆，中心在车身正中，最后刚好盖住离中心最远的轮廓点
+    const box = bounds(smooth);
+    const cx = (box.minX + box.maxX) / 2;
+    const cy = (box.minY + box.maxY) / 2;
+    const halfW = Math.max(1, (box.maxX - box.minX) / 2);
+    const halfH = Math.max(1, (box.maxY - box.minY) / 2);
+    let cover = 1;
+    for (const p of smooth) cover = Math.max(cover, Math.hypot((p.x - cx) / halfW, (p.y - cy) / halfH));
     return {
       d: toPath(smooth),
       length: perimeter(smooth),
-      bounds: bounds(smooth),
-      center: { x: cx, y: cy, reach },
+      bounds: box,
+      wave: { cx, cy, rx: halfW * cover, ry: halfH * cover },
     };
   }, [outline, imageWidth, imageHeight, width, height]);
 
@@ -124,13 +119,18 @@ export function VehicleWrap({ outline, imageWidth, imageHeight, width, height, t
   const dimProps = useAnimatedProps(() => ({ fillOpacity: 0.45 * draw.value }));
 
   // 波浪：一道主浪，后面跟一道更淡的余波（wave.value 要直接写在回调里，动画库才会跟踪）
-  const reach = geometry?.center.reach ?? 1;
-  const waveProps = useAnimatedProps(() => waveState(wave.value, reach, 0.9));
-  const echoProps = useAnimatedProps(() => waveState(Math.max(0, wave.value - 0.18) / 0.82, reach * 0.85, 0.45));
+  const rx = geometry?.wave.rx ?? 1;
+  const ry = geometry?.wave.ry ?? 1;
+  const waveProps = useAnimatedProps(() => waveState(wave.value, rx, ry, 1));
+  const echoProps = useAnimatedProps(() => waveState(Math.max(0, wave.value - 0.18) / 0.82, rx, ry, 0.5));
+  // 波浪推到边缘时，轮廓内侧亮一圈再淡掉
+  const edgeProps = useAnimatedProps(() => ({
+    strokeOpacity: 0.13 * Math.max(0, Math.min((wave.value - 0.66) / 0.2, (1 - wave.value) / 0.14)),
+  }));
 
   if (!geometry) return null;
 
-  const { d, bounds: b, center } = geometry;
+  const { d, bounds: b, wave: w } = geometry;
   const fullRect = `M0 0 H${width} V${height} H0 Z`;
   const tagTop = Math.max(Spacing.sm, b.minY - 58);
   const tagLeft = Math.min(Math.max(Spacing.sm, b.minX), Math.max(Spacing.sm, width - 220));
@@ -157,6 +157,9 @@ export function VehicleWrap({ outline, imageWidth, imageHeight, width, height, t
             <Stop offset="0.96" stopColor={Colors.glowCyan} stopOpacity={0.14} />
             <Stop offset="1" stopColor={Colors.glowCyan} stopOpacity={0} />
           </RadialGradient>
+          <ClipPath id="wrapClip">
+            <Path d={d} />
+          </ClipPath>
         </Defs>
 
         {/* 车外变暗，让车“跳”出来 */}
@@ -164,9 +167,23 @@ export function VehicleWrap({ outline, imageWidth, imageHeight, width, height, t
         {/* 车身内部渐变微光 */}
         <AnimatedPath d={d} fill="url(#wrapFill)" animatedProps={fillProps} />
 
-        {/* 刚扫出来时从车中心向四周扩散一次的波浪 */}
-        <AnimatedCircle cx={center.x} cy={center.y} r={0.1} fill="url(#waveFill)" animatedProps={echoProps} />
-        <AnimatedCircle cx={center.x} cy={center.y} r={0.1} fill="url(#waveFill)" animatedProps={waveProps} />
+        {/* 刚扫出来时的波浪：只在车身内部，推到边缘时沿轮廓亮一圈 */}
+        <G clipPath="url(#wrapClip)">
+          <AnimatedEllipse cx={w.cx} cy={w.cy} rx={0.1} ry={0.1} fill="url(#waveFill)" animatedProps={echoProps} />
+          <AnimatedEllipse cx={w.cx} cy={w.cy} rx={0.1} ry={0.1} fill="url(#waveFill)" animatedProps={waveProps} />
+          {EDGE_WIDTHS.map((strokeWidth) => (
+            <AnimatedPath
+              key={strokeWidth}
+              d={d}
+              fill="none"
+              stroke="url(#wrapStroke)"
+              strokeWidth={strokeWidth}
+              strokeLinejoin="round"
+              strokeOpacity={0}
+              animatedProps={edgeProps}
+            />
+          ))}
+        </G>
 
         {/* 三层描边模拟霓虹光晕：外层宽而淡，内层细而亮 */}
         <AnimatedPath

@@ -313,7 +313,7 @@ export default function LiveCamera({ isActive, detect, onReady, onOutline, onErr
   );
 }
 
-/** 加载分割模型（CPU） */
+/** 加载分割模型：优先 NNAPI，退回 CPU */
 function useSegmentationModel(onError?: (message: string) => void) {
   const [model, setModel] = useState<TensorflowModel | null>(null);
   const onErrorRef = useRef(onError);
@@ -326,10 +326,18 @@ function useSegmentationModel(onError?: (message: string) => void) {
     (async () => {
       try {
         const started = Date.now();
-        // 用 CPU（XNNPACK）跑：YOLO 在部分安卓 GPU 上初始化会卡死整个界面（相机黑屏）
-        console.log('[WAink] 开始加载车辆检测模型（CPU）');
-        const m = await loadTensorflowModel(MODEL, []);
-        const delegate = 'CPU';
+        // 先试 NNAPI（交给手机的 AI 芯片，比如天玑的 APU），不行再用 CPU。
+        // 不用 GPU：YOLO 在部分安卓 GPU 上初始化会卡死整个界面（相机黑屏）
+        console.log('[WAink] 开始加载车辆检测模型（NNAPI）');
+        let m: TensorflowModel;
+        let delegate = 'NNAPI';
+        try {
+          m = await loadTensorflowModel(MODEL, ['nnapi']);
+        } catch (e) {
+          console.log(`[WAink] NNAPI 不可用，改用 CPU：${(e as Error).message}`);
+          delegate = 'CPU';
+          m = await loadTensorflowModel(MODEL, []);
+        }
         console.log(`[WAink] 车辆检测模型已加载（${delegate}，${Date.now() - started} ms）`);
         if (!cancelled) setModel(m);
       } catch (e) {

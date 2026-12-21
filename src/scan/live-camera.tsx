@@ -13,7 +13,7 @@ import { scheduleOnRN } from 'react-native-worklets';
 import { DET_LENGTH, extractVehicleOutline, PROTO_LENGTH, SEG_SIZE } from './yolo-segmenter';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- .tflite 模型作为资源文件打包
-const MODEL = require('../../assets/models/yolo11n-seg_480.tflite');
+const MODEL = require('../../assets/models/yolo11n-seg_320.tflite');
 
 /** 车的轮廓，已换算成相机画面（Camera 视图）里的坐标：[x0, y0, x1, y1, ...] */
 export interface LiveOutline {
@@ -134,12 +134,23 @@ export default function LiveCamera({ isActive, detect, onReady, onOutline, onErr
   // ---- JS 线程：前后帧平滑 + 去抖 ----
   const previous = useRef<{ cx: number; cy: number; offsets: number[] } | null>(null);
   const misses = useRef(0);
+  // 每 5 秒在 Metro 终端里打印一次实际检测速度，方便调性能
+  const stats = useRef({ since: 0, frames: 0 });
   const onOutlineRef = useRef(onOutline);
   useEffect(() => {
     onOutlineRef.current = onOutline;
   }, [onOutline]);
 
   const handleResult = useCallback((cameraPoints: number[] | null) => {
+    const now = Date.now();
+    const st = stats.current;
+    if (st.since === 0) st.since = now;
+    st.frames += 1;
+    if (now - st.since >= 5000) {
+      console.log(`[WAink] 车辆检测速度：${((st.frames * 1000) / (now - st.since)).toFixed(1)} 帧/秒`);
+      st.since = now;
+      st.frames = 0;
+    }
     if (!cameraPoints) {
       misses.current += 1;
       if (misses.current >= MISS_FRAMES_TO_CLEAR && previous.current) {

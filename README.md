@@ -36,4 +36,4 @@ npm run lint
 
 ## 第三方模型
 
-实时包车用的 `assets/models/yolo11n-seg_480.tflite` 由 [Ultralytics YOLO11](https://github.com/ultralytics/ultralytics) 官方权重 `yolo11n-seg.pt` 转换而来（输入 480×480，float16），遵循 AGPL-3.0 许可证。
+实时包车用的 `assets/models/yolo11n-seg_320.tflite` 由 [Ultralytics YOLO11](https://github.com/ultralytics/ultralytics) 官方权重 `yolo11n-seg.pt` 转换而来（输入 320×320，float16），遵循 AGPL-3.0 许可证。

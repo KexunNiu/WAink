@@ -4,16 +4,16 @@
 // 注意：不要拆出辅助函数。worklet 插件会把函数声明改成不会提升的常量，
 // 写在后面的函数在帧线程里是 undefined。
 
-/** 模型输入边长：[1, 480, 480, 3] float32 RGB，取值 [0, 1] */
-export const SEG_SIZE = 480;
+/** 模型输入边长：[1, 320, 320, 3] float32 RGB，取值 [0, 1]（手机 CPU 单线程跑 480 太慢） */
+export const SEG_SIZE = 320;
 
 /** 检测头：每个候选框 4（cx, cy, w, h，单位是模型输入的像素）+ 80 类分数（已过 sigmoid）+ 32 个掩码系数 */
 const NUM_CLASSES = 80;
 const NUM_COEFFS = 32;
 const CHANNELS = 4 + NUM_CLASSES + NUM_COEFFS; // 116
-/** 候选框数：480/8、480/16、480/32 三个尺度的格子数之和 */
-export const NUM_ANCHORS = 60 * 60 + 30 * 30 + 15 * 15; // 4725
-/** 掩码原型：[1, 120, 120, 32]（输入的 1/4） */
+/** 候选框数：边长/8、/16、/32 三个尺度的格子数之和 */
+export const NUM_ANCHORS = (SEG_SIZE / 8) ** 2 + (SEG_SIZE / 16) ** 2 + (SEG_SIZE / 32) ** 2; // 2100
+/** 掩码原型：[1, 80, 80, 32]（输入的 1/4） */
 export const PROTO_SIZE = SEG_SIZE / 4;
 
 /** COCO 里算作“车”的类别：2 car，5 bus，7 truck */
@@ -30,8 +30,8 @@ export const RAY_COUNT = 64;
  * 找画面里最大的那辆车，返回它的轮廓。
  * 轮廓点是 [0, 1] 的归一化坐标（相对于模型输入的正方形），按顺时针排列；没有车时返回 null。
  *
- * @param det 检测头输出，[1, 116, 4725]（通道在前）
- * @param proto 掩码原型，[1, 120, 120, 32]
+ * @param det 检测头输出，[1, 116, 2100]（通道在前）
+ * @param proto 掩码原型，[1, 80, 80, 32]
  */
 export function extractVehicleOutline(det: Float32Array, proto: Float32Array): number[] | null {
   'worklet';

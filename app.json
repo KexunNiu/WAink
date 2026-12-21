@@ -8,7 +8,6 @@
     "scheme": "waink",
     "userInterfaceStyle": "dark",
     "ios": {
-      "icon": "./assets/expo.icon",
       "bundleIdentifier": "dev.waink.app",
       "infoPlist": {
         "NSCameraUsageDescription": "WAink 需要使用相机来扫描车辆。"
@@ -16,7 +15,7 @@
     },
     "android": {
       "adaptiveIcon": {
-        "backgroundColor": "#0B0B10",
+        "backgroundColor": "#12102A",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
         "backgroundImage": "./assets/images/android-icon-background.png",
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
@@ -36,9 +35,9 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#0B0B10",
+          "backgroundColor": "#12102A",
           "image": "./assets/images/splash-icon.png",
-          "imageWidth": 76
+          "imageWidth": 120
         }
       ],
       [
@@ -66,7 +65,7 @@
       "typedRoutes": true,
       "reactCompiler": true
     },
-    "backgroundColor": "#0B0B10",
+    "backgroundColor": "#12102A",
     "extra": {
       "router": {
         "asyncRoutes": {

@@ -9,7 +9,7 @@ export function ScreenHeader({ title, right }: { title: string; right?: ReactNod
     <View style={styles.header}>
       <View>
         <Text style={styles.brand}>
-          WA<Text style={{ color: Colors.neonPink }}>i</Text>NK
+          WA<Text style={{ color: Colors.primary }}>i</Text>NK
         </Text>
         <Text style={Type.label}>{title}</Text>
       </View>
@@ -43,7 +43,7 @@ const styles = StyleSheet.create({
     fontStyle: 'italic',
     letterSpacing: 3,
     color: Colors.text,
-    textShadowColor: Colors.neonPink,
+    textShadowColor: Colors.primary,
     textShadowRadius: 12,
   },
   card: {

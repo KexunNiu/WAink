@@ -46,13 +46,6 @@ save('found', render(0.5, [
   { start: 0, length: 0.2, from: 660 },
   { start: 0.1, length: 0.4, from: 990 },
 ]));
-save('new-car', render(1, [
-  { start: 0, length: 0.25, from: 523 },
-  { start: 0.09, length: 0.25, from: 659 },
-  { start: 0.18, length: 0.25, from: 784 },
-  { start: 0.27, length: 0.7, from: 1047 },
-  { start: 0.27, length: 0.7, from: 1568, volume: 0.12 },
-]));
 save('fail', render(0.4, [
   { start: 0, length: 0.18, from: 330 },
   { start: 0.14, length: 0.25, from: 220 },

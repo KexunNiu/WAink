@@ -1,7 +1,16 @@
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { useFocusEffect, useIsFocused, useRouter } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Image, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Image,
+  Linking,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+  type GestureResponderEvent,
+} from 'react-native';
 import Animated, {
   Easing,
   useAnimatedStyle,
@@ -9,21 +18,22 @@ import Animated, {
   withRepeat,
   withTiming,
 } from 'react-native-reanimated';
-import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { describeRecognitionError, MissingKeyError, recognizeVehicle, type Recognition } from '@/ai/recognize';
 import type { RawRecognition } from '@/ai/schema';
 import { CorrectionDialog } from '@/components/correction-dialog';
-import { NewCarBurst } from '@/components/new-car-burst';
 import { ScanOverlay } from '@/components/scan-overlay';
+import { IconGradientFill, Screen } from '@/components/screen';
 import { ScreenHeader } from '@/components/ui';
 import { VehicleCard } from '@/components/vehicle-card';
 import { VehicleWrap } from '@/components/vehicle-wrap';
+import { ZoomSlider } from '@/components/zoom-slider';
 import { correctScan, countToday, savePrice, saveScan } from '@/db/collection';
 import { feedback, prepareFeedback } from '@/feedback';
 import { carName, formatMoney, rarityFor, rollAccess, type Access } from '@/game/stats';
 import { priceFor, type PriceQuote } from '@/pricing';
 import { compressPhoto, type CompressedPhoto } from '@/scan/capture';
+import { pinchZoom, toCameraZoom } from '@/scan/zoom';
 import { Colors, Radius, Rarity, Spacing, Type } from '@/theme';
 
 type Phase = 'idle' | 'scanning' | 'done' | 'error';
@@ -37,6 +47,9 @@ export default function ScanScreen() {
   const cameraRef = useRef<CameraView>(null);
 
   const [cameraReady, setCameraReady] = useState(false);
+  // 变焦滑杆的位置，0 是不放大
+  const [zoom, setZoom] = useState(0);
+  const pinch = useRef<{ distance: number; zoom: number } | null>(null);
   const [phase, setPhase] = useState<Phase>('idle');
   const [photo, setPhoto] = useState<CompressedPhoto | null>(null);
   const [frozenUri, setFrozenUri] = useState<string | null>(null);
@@ -74,6 +87,17 @@ export default function ScanScreen() {
     scale.value = withRepeat(withTiming(1.03, { duration: 1200, easing: Easing.inOut(Easing.quad) }), -1, true);
   }, [scale]);
   const reticleStyle = useAnimatedStyle(() => ({ transform: [{ scale: scale.value }] }));
+
+  function handlePinch(e: GestureResponderEvent) {
+    const distance = touchDistance(e);
+    if (!distance) {
+      pinch.current = null;
+      return;
+    }
+    // 按捏合开始时的位置算，手指来回移动也不会漂
+    pinch.current ??= { distance, zoom };
+    setZoom(pinchZoom(pinch.current.zoom, pinch.current.distance, distance));
+  }
 
   async function handleScan() {
     // 扫描中再按一次是取消；刚按下的瞬间不算，避免连点误触
@@ -134,7 +158,7 @@ export default function ScanScreen() {
           if (cancelled()) return;
           setSaved({ id: savedId, count });
           setLastCarId(carId);
-          feedback(count === 1 ? 'newCar' : 'found');
+          feedback('found');
         },
         () => {
           if (cancelled()) return;
@@ -165,7 +189,6 @@ export default function ScanScreen() {
     setSaved({ id: saved.id, count });
     setLastCarId(carId);
     setPrice(null);
-    if (count === 1) feedback('newCar');
     const quote = await priceFor(corrected);
     if (scanId.current === id) setPrice(quote);
     await savePrice(saved.id, corrected, quote).catch(() => {});
@@ -187,20 +210,29 @@ export default function ScanScreen() {
 
   const raw = result?.raw;
   const rarity = raw && price ? Rarity[rarityFor(price.median, price.currency, raw.is_classic_or_limited)] : null;
-  const accent = rarity?.color ?? Colors.neonPink;
+  const accent = rarity?.color ?? Colors.textMuted;
   const priceText = price
     ? `${price.source === 'estimate' ? 'AI 估价 ' : ''}${formatMoney(price.median, price.currency)}`
     : '查价中…';
 
   return (
-    <SafeAreaView style={styles.container} edges={['top']}>
+    <Screen>
       <ScreenHeader title="车辆扫描" right={<Text style={Type.label}>今日 {todayCount} 辆</Text>} />
 
       <View
         style={styles.viewport}
-        onLayout={(e) => setViewport({ width: e.nativeEvent.layout.width, height: e.nativeEvent.layout.height })}>
+        onLayout={(e) => setViewport({ width: e.nativeEvent.layout.width, height: e.nativeEvent.layout.height })}
+        onStartShouldSetResponder={(e) => phase === 'idle' && touchDistance(e) !== null}
+        onMoveShouldSetResponder={(e) => phase === 'idle' && touchDistance(e) !== null}
+        onResponderMove={handlePinch}
+        onResponderRelease={() => {
+          pinch.current = null;
+        }}
+        onResponderTerminate={() => {
+          pinch.current = null;
+        }}>
         {!permission ? (
-          <ActivityIndicator color={Colors.neonPink} />
+          <ActivityIndicator color={Colors.primary} />
         ) : !permission.granted ? (
           <PermissionPrompt
             canAskAgain={permission.canAskAgain}
@@ -213,6 +245,7 @@ export default function ScanScreen() {
                 ref={cameraRef}
                 style={StyleSheet.absoluteFill}
                 facing="back"
+                zoom={toCameraZoom(zoom)}
                 animateShutter={false}
                 onCameraReady={() => setCameraReady(true)}
               />
@@ -231,6 +264,8 @@ export default function ScanScreen() {
               </View>
             )}
 
+            {phase === 'idle' && <ZoomSlider value={zoom} onChange={setZoom} />}
+
             <ScanOverlay active={phase === 'scanning'} />
 
             {phase === 'done' && result && raw && (
@@ -245,7 +280,6 @@ export default function ScanScreen() {
                   subtitle={rarity ? `${priceText} · ${rarity.label}` : priceText}
                   accent={accent}
                 />
-                {saved && saved !== 'failed' && saved.count === 1 && <NewCarBurst color={accent} />}
                 <View style={[styles.resultChip, { borderColor: accent }]}>
                   <View style={styles.resultHead}>
                     <Text style={[styles.resultTitle, { color: accent }]}>
@@ -349,20 +383,28 @@ export default function ScanScreen() {
             styles.scanButton,
             pressed && { opacity: 0.7 },
             !canPress && { opacity: 0.35 },
-            phase === 'scanning' && { borderColor: Colors.scanGreen, shadowColor: Colors.scanGreen },
+            phase === 'scanning' && { borderColor: Colors.sky, shadowColor: Colors.sky },
           ]}
           accessibilityRole="button"
           accessibilityLabel={phase === 'idle' ? '扫描' : phase === 'scanning' ? '取消扫描' : '继续扫描'}>
           {phase === 'scanning' ? (
-            <ActivityIndicator color={Colors.scanGreen} size="large" />
+            <ActivityIndicator color={Colors.sky} size="large" />
           ) : (
-            <View style={[styles.scanButtonInner, phase !== 'idle' && styles.scanButtonReset]} />
+            <View style={[styles.scanButtonInner, phase !== 'idle' && styles.scanButtonReset]}>
+              <IconGradientFill />
+            </View>
           )}
         </Pressable>
         <View style={styles.thumbSpacer} />
       </View>
-    </SafeAreaView>
+    </Screen>
   );
+}
+
+/** 两根手指的距离；不是两指时返回 null */
+function touchDistance(e: GestureResponderEvent): number | null {
+  const [a, b, c] = e.nativeEvent.touches;
+  return a && b && !c ? Math.hypot(a.pageX - b.pageX, a.pageY - b.pageY) : null;
 }
 
 function PermissionPrompt({ canAskAgain, onRequest }: { canAskAgain: boolean; onRequest: () => void }) {
@@ -384,12 +426,11 @@ const CORNER = 36;
 const BORDER = 4;
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: Colors.background },
   viewport: {
     flex: 1,
     marginHorizontal: Spacing.lg,
     borderRadius: Radius.lg,
-    backgroundColor: '#07070B',
+    backgroundColor: '#0B0A1C',
     borderWidth: 1,
     borderColor: Colors.cardBorder,
     alignItems: 'center',
@@ -398,7 +439,7 @@ const styles = StyleSheet.create({
   },
   center: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center' },
   reticle: { width: '75%', aspectRatio: 1.4 },
-  corner: { position: 'absolute', width: CORNER, height: CORNER, borderColor: Colors.scanGreen },
+  corner: { position: 'absolute', width: CORNER, height: CORNER, borderColor: Colors.sky },
   tl: { top: 0, left: 0, borderTopWidth: BORDER, borderLeftWidth: BORDER },
   tr: { top: 0, right: 0, borderTopWidth: BORDER, borderRightWidth: BORDER },
   bl: { bottom: 0, left: 0, borderBottomWidth: BORDER, borderLeftWidth: BORDER },
@@ -414,18 +455,18 @@ const styles = StyleSheet.create({
     left: Spacing.lg,
     right: Spacing.lg,
     bottom: Spacing.lg,
-    backgroundColor: 'rgba(11, 11, 16, 0.88)',
-    borderColor: Colors.scanGreen,
+    backgroundColor: 'rgba(18, 16, 42, 0.88)',
+    borderColor: Colors.sky,
     borderWidth: 1,
     borderRadius: Radius.md,
     padding: Spacing.lg,
   },
-  resultTitle: { color: Colors.scanGreen, fontSize: 16, fontWeight: '900', letterSpacing: 3 },
+  resultTitle: { color: Colors.sky, fontSize: 16, fontWeight: '900', letterSpacing: 3 },
   resultHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: Spacing.sm },
   resultSaved: { color: Colors.textMuted, fontSize: 12, fontWeight: '800' },
   resultNew: {
     color: Colors.text,
-    backgroundColor: Colors.neonPink,
+    backgroundColor: Colors.primary,
     paddingHorizontal: Spacing.sm,
     paddingVertical: 2,
     borderRadius: Radius.sm,
@@ -441,7 +482,7 @@ const styles = StyleSheet.create({
     paddingVertical: Spacing.xs,
     paddingHorizontal: Spacing.md,
     borderRadius: Radius.sm,
-    backgroundColor: Colors.neonPink,
+    backgroundColor: Colors.primary,
   },
   chipButtonText: { color: Colors.text, fontWeight: '800' },
   resultNote: { color: Colors.textMuted, fontSize: 12, marginTop: Spacing.sm },
@@ -452,7 +493,7 @@ const styles = StyleSheet.create({
     paddingVertical: Spacing.md,
     paddingHorizontal: Spacing.xl,
     borderRadius: Radius.pill,
-    backgroundColor: Colors.neonPink,
+    backgroundColor: Colors.primary,
   },
   permissionButtonText: { color: Colors.text, fontWeight: '800', letterSpacing: 1 },
   controls: {
@@ -476,10 +517,10 @@ const styles = StyleSheet.create({
     height: 78,
     borderRadius: Radius.pill,
     borderWidth: 4,
-    borderColor: Colors.neonPink,
+    borderColor: Colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
-    shadowColor: Colors.neonPink,
+    shadowColor: Colors.primary,
     shadowOpacity: 0.8,
     shadowRadius: 16,
     shadowOffset: { width: 0, height: 0 },
@@ -488,7 +529,7 @@ const styles = StyleSheet.create({
     width: 58,
     height: 58,
     borderRadius: Radius.pill,
-    backgroundColor: Colors.neonPink,
+    overflow: 'hidden',
   },
   scanButtonReset: { width: 30, height: 30, borderRadius: Radius.sm },
 });

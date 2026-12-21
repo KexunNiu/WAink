@@ -50,7 +50,7 @@ export function VehicleCard({
   onClose,
   ...details
 }: VehicleDetailsProps & { visible: boolean; onClose: () => void }) {
-  const accent = rarityOf(details)?.color ?? Colors.neonPink;
+  const accent = rarityOf(details)?.color ?? Colors.textMuted;
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
@@ -74,7 +74,7 @@ export function VehicleDetails({ raw, photoUri, price, access, isNew }: VehicleD
   const security = clampLevel(raw.security_level, 5);
   const tracker = hasTracker(raw.make, raw.model, security);
   const rarity = rarityOf({ raw, price });
-  const accent = rarity?.color ?? Colors.neonPink;
+  const accent = rarity?.color ?? Colors.textMuted;
 
   return (
     <>
@@ -106,7 +106,7 @@ export function VehicleDetails({ raw, photoUri, price, access, isNew }: VehicleD
 
       <View style={styles.section}>
         <Row label="Access">
-          <Text style={[styles.value, { color: access === 'LOCKED' ? Colors.danger : Colors.scanGreen }]}>
+          <Text style={[styles.value, { color: access === 'LOCKED' ? Colors.danger : Colors.sky }]}>
             {access}
           </Text>
         </Row>
@@ -133,7 +133,7 @@ function PriceSection({ price }: { price: PriceQuote | null }) {
   if (!price) {
     return (
       <View style={[styles.section, styles.loading]}>
-        <ActivityIndicator color={Colors.neonPink} />
+        <ActivityIndicator color={Colors.primary} />
         <Text style={styles.note}>正在查二手车市场价…</Text>
       </View>
     );
@@ -266,7 +266,7 @@ const styles = StyleSheet.create({
     paddingVertical: Spacing.xs,
     borderWidth: 1,
     borderRadius: Radius.sm,
-    backgroundColor: 'rgba(11, 11, 16, 0.85)',
+    backgroundColor: 'rgba(18, 16, 42, 0.85)',
   },
   newBadge: {
     position: 'absolute',
@@ -275,7 +275,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.md,
     paddingVertical: Spacing.xs,
     borderRadius: Radius.sm,
-    backgroundColor: Colors.neonPink,
+    backgroundColor: Colors.primary,
   },
   newText: { color: Colors.text, fontWeight: '900', letterSpacing: 2 },
   badgeText: { fontWeight: '900', letterSpacing: 2 },
@@ -286,7 +286,7 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: Spacing.md },
   rowRight: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm },
   value: { ...Type.mono, fontWeight: '700' },
-  price: { ...Type.mono, fontSize: 24, fontWeight: '900', color: Colors.scanGreen },
+  price: { ...Type.mono, fontSize: 24, fontWeight: '900', color: Colors.sky },
   note: { color: Colors.textMuted, fontSize: 12, lineHeight: 17 },
   listing: {
     flexDirection: 'row',

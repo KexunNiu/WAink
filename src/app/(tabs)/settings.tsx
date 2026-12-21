@@ -1,7 +1,6 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, Linking, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 
 import type { ModelInfo } from '@/ai/models';
 import { PROVIDERS, type ProviderId } from '@/ai/providers';
@@ -16,6 +15,7 @@ import {
   type ModelChoice,
 } from '@/ai/registry';
 import { ApiKeyDialog } from '@/components/api-key-dialog';
+import { Screen } from '@/components/screen';
 import { Card, ScreenHeader, SectionLabel } from '@/components/ui';
 import { deleteAll, listCars } from '@/db/collection';
 import { exportCollection } from '@/db/export';
@@ -149,7 +149,7 @@ export default function SettingsScreen() {
   }
 
   return (
-    <SafeAreaView style={styles.container} edges={['top']}>
+    <Screen>
       <ScreenHeader title="设置" />
       <ScrollView contentContainerStyle={styles.content}>
         <Card>
@@ -177,7 +177,7 @@ export default function SettingsScreen() {
 
         <Card>
           <SectionLabel>API Keys</SectionLabel>
-          {!loaded && <ActivityIndicator color={Colors.neonPink} />}
+          {!loaded && <ActivityIndicator color={Colors.primary} />}
           {loaded &&
             PROVIDERS.map((p, i) => (
               <View key={p.id} style={i > 0 && styles.divider}>
@@ -225,7 +225,7 @@ export default function SettingsScreen() {
       </ScrollView>
 
       <ApiKeyDialog provider={editing} onCancel={() => setEditing(null)} onSave={handleSave} />
-    </SafeAreaView>
+    </Screen>
   );
 }
 
@@ -241,7 +241,7 @@ function FeedbackSwitch({ setting, label }: { setting: FeedbackSetting; label: s
           setOn(value);
           if (value) feedback('found');
         }}
-        trackColor={{ true: Colors.neonPink, false: Colors.cardBorder }}
+        trackColor={{ true: Colors.primary, false: Colors.cardBorder }}
         thumbColor={Colors.text}
         accessibilityLabel={label}
       />
@@ -371,7 +371,7 @@ function ModelRow({ model, active, onPress }: { model: ModelInfo; active: boolea
       <Ionicons
         name={active ? 'radio-button-on' : 'radio-button-off'}
         size={20}
-        color={active ? Colors.neonPink : Colors.textMuted}
+        color={active ? Colors.primary : Colors.textMuted}
       />
       <View style={{ flex: 1 }}>
         <Text style={[Type.mono, { fontSize: 14 }]}>{model.id}</Text>
@@ -393,7 +393,7 @@ function TestResult({ state }: { state: TestState }) {
     );
   }
   if (state.status === 'ok') {
-    return <Text style={[styles.testText, { color: Colors.scanGreen }]}>✓ 连接成功，{state.message}</Text>;
+    return <Text style={[styles.testText, { color: Colors.sky }]}>✓ 连接成功，{state.message}</Text>;
   }
   return <Text style={[styles.testText, { color: Colors.danger }]}>✗ {state.message}</Text>;
 }
@@ -433,7 +433,6 @@ function SmallButton({ label, onPress, disabled }: { label: string; onPress: () 
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: Colors.background },
   content: { padding: Spacing.lg, gap: Spacing.lg },
   segment: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.sm },
   segmentButton: {
@@ -443,14 +442,14 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: Colors.cardBorder,
   },
-  segmentButtonActive: { borderColor: Colors.neonPink, backgroundColor: 'rgba(255, 46, 136, 0.15)' },
+  segmentButtonActive: { borderColor: Colors.primary, backgroundColor: 'rgba(224, 64, 154, 0.15)' },
   segmentText: { fontWeight: '700', color: Colors.textMuted },
   modelBlock: { marginTop: Spacing.lg, gap: Spacing.sm },
   modelRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.md, paddingVertical: Spacing.xs },
   modelNote: { color: Colors.textMuted, fontSize: 12 },
   modelWarning: { color: Colors.warning, fontSize: 12, lineHeight: 17 },
-  modelTag: { color: Colors.scanGreen, fontSize: 12, fontWeight: '800' },
-  more: { color: Colors.neonPink, fontSize: 13, fontWeight: '700' },
+  modelTag: { color: Colors.sky, fontSize: 12, fontWeight: '800' },
+  more: { color: Colors.primary, fontSize: 13, fontWeight: '700' },
   muted: { color: Colors.textMuted, fontSize: 14 },
   keyBlock: { paddingVertical: Spacing.md, gap: Spacing.xs },
   keyRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: Spacing.md },

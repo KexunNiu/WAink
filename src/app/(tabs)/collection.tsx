@@ -3,8 +3,8 @@ import { Image } from 'expo-image';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { ActivityIndicator, FlatList, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { Screen } from '@/components/screen';
 import { Card, ScreenHeader, SectionLabel } from '@/components/ui';
 import { listCars, type CollectedCar } from '@/db/collection';
 import { formatMoney, usdValue } from '@/game/stats';
@@ -104,7 +104,7 @@ export default function CollectionScreen() {
   );
 
   return (
-    <SafeAreaView style={styles.container} edges={['top']}>
+    <Screen>
       <ScreenHeader title="车辆图鉴" />
       <FlatList
         data={shown}
@@ -120,7 +120,7 @@ export default function CollectionScreen() {
           <CarTile car={item} onPress={() => router.push({ pathname: '/car/[id]', params: { id: item.id } })} />
         )}
       />
-    </SafeAreaView>
+    </Screen>
   );
 }
 
@@ -182,7 +182,7 @@ function ChipRow({
 }
 
 function Empty({ loading, failed, filtered }: { loading: boolean; failed: boolean; filtered: boolean }) {
-  if (loading) return <ActivityIndicator color={Colors.neonPink} style={styles.empty} />;
+  if (loading) return <ActivityIndicator color={Colors.primary} style={styles.empty} />;
   const [title, hint] = failed
     ? ['图鉴读取失败', '切到别的页再回来试试']
     : filtered
@@ -198,7 +198,6 @@ function Empty({ loading, failed, filtered }: { loading: boolean; failed: boolea
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: Colors.background },
   content: { padding: Spacing.lg, gap: Spacing.md },
   header: { gap: Spacing.md },
   unit: { fontSize: 14, fontWeight: '600', color: Colors.textMuted, letterSpacing: 1 },
@@ -215,7 +214,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: Colors.cardBorder,
   },
-  chipActive: { borderColor: Colors.neonPink, backgroundColor: 'rgba(255, 46, 136, 0.15)' },
+  chipActive: { borderColor: Colors.primary, backgroundColor: 'rgba(224, 64, 154, 0.15)' },
   chipText: { color: Colors.textMuted, fontSize: 13, fontWeight: '700' },
   columns: { gap: Spacing.md },
   // 最后一行只有一辆时也保持半宽
@@ -233,6 +232,6 @@ const styles = StyleSheet.create({
   tileText: { padding: Spacing.md, gap: 2 },
   tileMake: { ...Type.label, fontSize: 11 },
   tileModel: { color: Colors.text, fontSize: 15, fontWeight: '800' },
-  tilePrice: { ...Type.mono, fontSize: 13, color: Colors.scanGreen },
+  tilePrice: { ...Type.mono, fontSize: 13, color: Colors.sky },
   empty: { alignItems: 'center', paddingVertical: Spacing.xxl * 2 },
 });

@@ -12,7 +12,7 @@ import Animated, {
 
 import { Colors, Spacing } from '@/theme';
 
-/** 扫描中：绿色扫描线上下扫过画面 + "SCANNING..." 闪烁 */
+/** 扫描中：天蓝色扫描线上下扫过画面 + "SCANNING..." 闪烁 */
 export function ScanOverlay({ active }: { active: boolean }) {
   const [height, setHeight] = useState(0);
   const progress = useSharedValue(0);
@@ -56,19 +56,19 @@ export function ScanOverlay({ active }: { active: boolean }) {
 }
 
 const styles = StyleSheet.create({
-  tint: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(61, 255, 138, 0.06)' },
-  line: { position: 'absolute', left: 0, right: 0, top: -1, height: 2, backgroundColor: Colors.scanGreen },
+  tint: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(75, 189, 228, 0.06)' },
+  line: { position: 'absolute', left: 0, right: 0, top: -1, height: 2, backgroundColor: Colors.sky },
   glow: {
     position: 'absolute',
     left: 0,
     right: 0,
     top: -18,
     height: 36,
-    backgroundColor: 'rgba(61, 255, 138, 0.18)',
+    backgroundColor: 'rgba(75, 189, 228, 0.18)',
   },
   labelWrap: { position: 'absolute', left: 0, right: 0, bottom: Spacing.xl, alignItems: 'center' },
   label: {
-    color: Colors.scanGreen,
+    color: Colors.sky,
     fontSize: 20,
     fontWeight: '900',
     letterSpacing: 4,

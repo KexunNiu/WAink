@@ -1,30 +1,35 @@
-// WAink 主题：Vice City 霓虹风（见 DESIGN.md 第 5 节）
+// WAink 主题：配色取自 app 图标（蓝 → 紫 → 粉），见 DESIGN.md 第 5 节
 
 export const Colors = {
-  background: '#0B0B10',
-  card: '#15151D',
-  cardBorder: '#26263A',
-  text: '#F4F4F8',
-  textMuted: '#8A8AA0',
+  background: '#12102A',
+  card: '#1D1A3D',
+  cardBorder: '#37326A',
+  text: '#F7F5FF',
+  textMuted: '#A5A0CC',
 
-  neonPink: '#FF2E88',
-  sunsetOrange: '#FF8A3D',
-  teal: '#2EE6D6',
-  scanGreen: '#3DFF8A',
-  // 扫车光效用的淡霓虹色
-  glowPink: '#FF9BD8',
-  glowLilac: '#B9A4FF',
-  glowCyan: '#8DF3FF',
+  /** 主色：图标右侧的洋红 */
+  primary: '#E0409A',
+  /** 辅色：图标左上的天蓝 */
+  sky: '#4BBDE4',
+  /** 图标左下的淡紫 */
+  lavender: '#AE92F9',
+  // 扫车光效用的浅色版本
+  glowPink: '#FF9BC8',
+  glowLilac: '#C4AEFF',
+  glowCyan: '#8DDDF5',
   warning: '#FFC53D',
-  danger: '#FF4D4D',
+  danger: '#FF5C6E',
 } as const;
 
+/** 图标的渐变，从左上到右下 */
+export const IconGradient = ['#29A5C8', '#6F7FE0', '#C753A3', '#FA5A92'] as const;
+
 export const Rarity = {
-  common: { label: '普通', color: '#9AA0A6' },
-  uncommon: { label: '少见', color: '#3DFF8A' },
-  rare: { label: '稀有', color: '#3D8BFF' },
-  epic: { label: '史诗', color: '#B03DFF' },
-  legendary: { label: '传说', color: '#FFC53D' },
+  common: { label: '普通', color: '#A9A6C0' },
+  uncommon: { label: '少见', color: '#4BBDE4' },
+  rare: { label: '稀有', color: '#6C86FF' },
+  epic: { label: '史诗', color: '#B884FF' },
+  legendary: { label: '传说', color: '#FF5F96' },
 } as const;
 
 export type RarityId = keyof typeof Rarity;

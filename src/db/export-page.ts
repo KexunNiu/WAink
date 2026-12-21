@@ -17,10 +17,10 @@ export function pageStart(count: number, now: number): string {
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>WAink 图鉴</title><style>
 body{margin:0;padding:24px;background:${Colors.background};color:${Colors.text};font-family:system-ui,sans-serif}
-h1{margin:0;font-style:italic;letter-spacing:3px}h1 b{color:${Colors.neonPink}}p{margin:4px 0;color:${Colors.textMuted};font-size:13px}
+h1{margin:0;font-style:italic;letter-spacing:3px}h1 b{color:${Colors.primary}}p{margin:4px 0;color:${Colors.textMuted};font-size:13px}
 main{display:grid;gap:16px;margin-top:24px;grid-template-columns:repeat(auto-fill,minmax(240px,1fr))}
 article{background:${Colors.card};border:1px solid ${Colors.cardBorder};border-top:4px solid;border-radius:12px;overflow:hidden}
-img{display:block;width:100%;aspect-ratio:4/3;object-fit:cover}div{padding:12px}h2{margin:0;font-size:17px}strong{color:${Colors.scanGreen}}
+img{display:block;width:100%;aspect-ratio:4/3;object-fit:cover}div{padding:12px}h2{margin:0;font-size:17px}strong{color:${Colors.sky}}
 </style></head><body><h1>WA<b>i</b>NK</h1><p>${count} 款车型 · 导出于 ${date(now)}</p><main>
 `;
 }

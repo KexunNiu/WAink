@@ -99,6 +99,6 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: Colors.cardBorder,
   },
-  primary: { backgroundColor: Colors.neonPink, borderColor: Colors.neonPink },
+  primary: { backgroundColor: Colors.primary, borderColor: Colors.primary },
   buttonText: { color: Colors.text, fontWeight: '800' },
 });

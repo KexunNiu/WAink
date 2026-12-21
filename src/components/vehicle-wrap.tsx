@@ -236,7 +236,7 @@ export function VehicleWrap({ outline, imageWidth, imageHeight, width, height, t
             {
               top: tagTop,
               left: tagLeft,
-              borderColor: accent ?? Colors.neonPink,
+              borderColor: accent ?? Colors.primary,
             },
           ]}
         >
@@ -244,7 +244,7 @@ export function VehicleWrap({ outline, imageWidth, imageHeight, width, height, t
             {title}
           </Text>
           {subtitle ? (
-            <Text style={[styles.tagSub, { color: accent ?? Colors.neonPink }]} numberOfLines={1}>
+            <Text style={[styles.tagSub, { color: accent ?? Colors.primary }]} numberOfLines={1}>
               {subtitle}
             </Text>
           ) : null}
@@ -322,7 +322,7 @@ const styles = StyleSheet.create({
   tag: {
     position: 'absolute',
     maxWidth: 220,
-    backgroundColor: 'rgba(11, 11, 16, 0.85)',
+    backgroundColor: 'rgba(18, 16, 42, 0.85)',
     borderLeftWidth: 3,
     borderRadius: Radius.sm,
     paddingVertical: Spacing.xs,

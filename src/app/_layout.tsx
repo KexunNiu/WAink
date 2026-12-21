@@ -10,7 +10,7 @@ const navTheme = {
   ...DarkTheme,
   colors: {
     ...DarkTheme.colors,
-    primary: Colors.neonPink,
+    primary: Colors.primary,
     background: Colors.background,
     card: Colors.background,
     text: Colors.text,

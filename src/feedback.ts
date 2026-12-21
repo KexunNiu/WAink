@@ -17,10 +17,6 @@ const EVENTS = {
     sound: require('../assets/sounds/found.wav'),
     haptic: () => notificationAsync(NotificationFeedbackType.Success),
   },
-  newCar: {
-    sound: require('../assets/sounds/new-car.wav'),
-    haptic: () => impactAsync(ImpactFeedbackStyle.Heavy),
-  },
   noVehicle: {
     sound: require('../assets/sounds/fail.wav'),
     haptic: () => notificationAsync(NotificationFeedbackType.Warning),
@@ -44,7 +40,6 @@ export function prepareFeedback() {
     players = {
       scan: createAudioPlayer(EVENTS.scan.sound),
       found: createAudioPlayer(EVENTS.found.sound),
-      newCar: createAudioPlayer(EVENTS.newCar.sound),
       noVehicle: createAudioPlayer(EVENTS.noVehicle.sound),
       error: createAudioPlayer(EVENTS.error.sound),
     };

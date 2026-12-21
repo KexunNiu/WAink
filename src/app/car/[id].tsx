@@ -3,10 +3,10 @@ import { Image } from 'expo-image';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 
 import type { RawRecognition } from '@/ai/schema';
 import { CorrectionDialog } from '@/components/correction-dialog';
+import { Screen } from '@/components/screen';
 import { SectionLabel } from '@/components/ui';
 import { VehicleDetails } from '@/components/vehicle-card';
 import { correctScan, deleteCar, listScans, savePrice, type SavedScan } from '@/db/collection';
@@ -73,7 +73,7 @@ export default function CarScreen() {
   const scan = scans?.find((s) => s.id === selectedId) ?? scans?.[0];
 
   return (
-    <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
+    <Screen edges={['top', 'bottom']}>
       <View style={styles.bar}>
         <Pressable onPress={goBack} hitSlop={12} accessibilityRole="button" accessibilityLabel="返回">
           <Ionicons name="chevron-back" size={28} color={Colors.text} />
@@ -95,7 +95,7 @@ export default function CarScreen() {
       </View>
 
       {!scans ? (
-        <ActivityIndicator color={Colors.neonPink} style={styles.empty} />
+        <ActivityIndicator color={Colors.primary} style={styles.empty} />
       ) : !scan ? (
         <Text style={[Type.heading, styles.empty]}>图鉴里没有这款车</Text>
       ) : (
@@ -123,7 +123,7 @@ export default function CarScreen() {
                     accessibilityState={{ selected: s.id === scan.id }}>
                     <Image
                       source={{ uri: s.photoUri }}
-                      style={[styles.photo, s.id === scan.id && { borderColor: Colors.neonPink }]}
+                      style={[styles.photo, s.id === scan.id && { borderColor: Colors.primary }]}
                       contentFit="cover"
                     />
                   </Pressable>
@@ -141,12 +141,11 @@ export default function CarScreen() {
           onSave={applyCorrection}
         />
       )}
-    </SafeAreaView>
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: Colors.background },
   bar: {
     flexDirection: 'row',
     alignItems: 'center',

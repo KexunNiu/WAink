@@ -205,10 +205,25 @@ export default function LiveCamera({ isActive, detect, onReady, onOutline, onErr
           frame.dispose();
           return;
         }
+        // 先把这一帧需要的东西全拿到手，马上还给相机：
+        // 模型跑一帧要几十毫秒（第一次在 GPU 上编译还要好几秒），一直占着帧，安卓相机会整条管线卡住、预览黑屏
         const resized = frameResizer.resize(frame);
         const input = resized.getPixelBuffer().slice(0);
         resized.dispose();
+        const rotation = orientationDegrees(frame.orientation);
+        const mirrored = frame.isMirrored;
+        const fw = frame.width;
+        const fh = frame.height;
+        // 帧像素 → 相机坐标是仿射变换（缩放/旋转/镜像），记下三个角就能换算任意点
+        const o = frame.convertFramePointToCameraPoint({ x: 0, y: 0 });
+        const ox = frame.convertFramePointToCameraPoint({ x: fw, y: 0 });
+        const oy = frame.convertFramePointToCameraPoint({ x: 0, y: fh });
+        frame.dispose();
+
+        const started = Date.now();
         const outputs = segModel.runSync([input]);
+        const elapsed = Date.now() - started;
+        if (elapsed > 1000) console.log(`[WAink] 车辆检测这一帧用了 ${elapsed} ms（第一次在 GPU 上运行会比较慢）`);
         // 两个输出（检测头、掩码原型）在 TFLite 里的顺序不固定，按大小认
         let det: Float32Array | null = null;
         let proto: Float32Array | null = null;
@@ -221,20 +236,14 @@ export default function LiveCamera({ isActive, detect, onReady, onOutline, onErr
 
         let cameraPoints: number[] | null = null;
         if (square) {
-          // 模型输入是缩放器转正、contain 缩放后的正方形：正方形 [0,1] → 原始帧像素 → 相机坐标
-          const rotation = orientationDegrees(frame.orientation);
-          const mirrored = frame.isMirrored;
-          const fw = frame.width;
-          const fh = frame.height;
+          // 模型输入是缩放器转正、contain 缩放后的正方形：正方形 [0,1] → 原始帧归一化坐标 → 相机坐标
           cameraPoints = new Array(square.length);
           for (let i = 0; i < square.length; i += 2) {
-            const b = squareToBuffer(square[i], square[i + 1], fw, fh, rotation, mirrored);
-            const p = frame.convertFramePointToCameraPoint({ x: b[0] * fw, y: b[1] * fh });
-            cameraPoints[i] = p.x;
-            cameraPoints[i + 1] = p.y;
+            const p = squareToBuffer(square[i], square[i + 1], fw, fh, rotation, mirrored);
+            cameraPoints[i] = o.x + (ox.x - o.x) * p[0] + (oy.x - o.x) * p[1];
+            cameraPoints[i + 1] = o.y + (ox.y - o.y) * p[0] + (oy.y - o.y) * p[1];
           }
         }
-        frame.dispose();
         scheduleOnRN(handleResult, cameraPoints);
       },
       [detect, segModel, frameResizer, handleResult],
@@ -285,12 +294,17 @@ function useSegmentationModel(onError?: (message: string) => void) {
     let cancelled = false;
     (async () => {
       try {
+        const started = Date.now();
         let m: TensorflowModel;
+        let delegate = 'GPU';
         try {
           m = await loadTensorflowModel(MODEL, ['android-gpu']);
-        } catch {
+        } catch (e) {
+          console.log(`[WAink] GPU 加载模型失败，改用 CPU：${(e as Error).message}`);
+          delegate = 'CPU';
           m = await loadTensorflowModel(MODEL, []);
         }
+        console.log(`[WAink] 车辆检测模型已加载（${delegate}，${Date.now() - started} ms）`);
         if (!cancelled) setModel(m);
       } catch (e) {
         if (!cancelled) onErrorRef.current?.(`车辆检测模型加载失败：${(e as Error).message}`);

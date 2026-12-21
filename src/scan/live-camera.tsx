@@ -135,19 +135,29 @@ export default function LiveCamera({ isActive, detect, onReady, onOutline, onErr
   const previous = useRef<{ cx: number; cy: number; offsets: number[] } | null>(null);
   const misses = useRef(0);
   // 每 5 秒在 Metro 终端里打印一次实际检测速度，方便调性能
-  const stats = useRef({ since: 0, frames: 0 });
+  const stats = useRef({ since: 0, frames: 0, found: 0, inferMs: 0, topScore: 0, outputs: '' });
   const onOutlineRef = useRef(onOutline);
   useEffect(() => {
     onOutlineRef.current = onOutline;
   }, [onOutline]);
 
-  const handleResult = useCallback((cameraPoints: number[] | null) => {
+  const handleResult = useCallback((cameraPoints: number[] | null, inferMs = 0, topScore = 0, outputs = '') => {
     const now = Date.now();
     const st = stats.current;
     if (st.since === 0) st.since = now;
     st.frames += 1;
+    st.inferMs += inferMs;
+    if (topScore > st.topScore) st.topScore = topScore;
+    if (cameraPoints) st.found += 1;
+    st.outputs = outputs;
     if (now - st.since >= 5000) {
-      console.log(`[WAink] 车辆检测速度：${((st.frames * 1000) / (now - st.since)).toFixed(1)} 帧/秒`);
+      console.log(
+        `[WAink] 检测 ${((st.frames * 1000) / (now - st.since)).toFixed(1)} 帧/秒，推理 ${(st.inferMs / st.frames).toFixed(0)} ms/帧，` +
+          `找到车 ${st.found}/${st.frames} 帧，最高车辆分数 ${st.topScore.toFixed(2)}，输出 ${st.outputs}`,
+      );
+      st.found = 0;
+      st.inferMs = 0;
+      st.topScore = 0;
       st.since = now;
       st.frames = 0;
     }
@@ -234,7 +244,6 @@ export default function LiveCamera({ isActive, detect, onReady, onOutline, onErr
         const started = Date.now();
         const outputs = segModel.runSync([input]);
         const elapsed = Date.now() - started;
-        if (elapsed > 300) console.log(`[WAink] 车辆检测这一帧用了 ${elapsed} ms`);
         // 两个输出（检测头、掩码原型）在 TFLite 里的顺序不固定，按大小认
         let det: Float32Array | null = null;
         let proto: Float32Array | null = null;
@@ -244,6 +253,17 @@ export default function LiveCamera({ isActive, detect, onReady, onOutline, onErr
           else if (arr.length === PROTO_LENGTH) proto = arr;
         }
         const square = det && proto ? extractVehicleOutline(det, proto) : null;
+        // 诊断：这一帧所有候选框里最高的车辆分数（car / bus / truck）
+        let topScore = 0;
+        if (det) {
+          const n = det.length / 116;
+          for (let a = 0; a < n; a++) {
+            const sc = Math.max(det[6 * n + a], det[9 * n + a], det[11 * n + a]);
+            if (sc > topScore) topScore = sc;
+          }
+        }
+        let shapes = '';
+        for (let i = 0; i < outputs.length; i++) shapes += (i ? '+' : '') + outputs[i].byteLength / 4;
 
         let cameraPoints: number[] | null = null;
         if (square) {
@@ -255,7 +275,7 @@ export default function LiveCamera({ isActive, detect, onReady, onOutline, onErr
             cameraPoints[i + 1] = o.y + (ox.y - o.y) * p[0] + (oy.y - o.y) * p[1];
           }
         }
-        scheduleOnRN(handleResult, cameraPoints);
+        scheduleOnRN(handleResult, cameraPoints, elapsed, topScore, shapes);
       },
       [detect, segModel, frameResizer, handleResult],
     ),

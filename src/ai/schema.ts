@@ -12,6 +12,11 @@ export const RecognitionSchema = z.object({
   model: z.string(),
   generation: z.string(),
   year_range: z.string(),
+  // 下面四个用来查二手车市场价（DESIGN.md 7.5）
+  listing_make: z.string(),
+  listing_model: z.string(),
+  year_min: z.number(),
+  year_max: z.number(),
   body_type: z.string(),
   color: z.string(),
   estimated_value_usd: z.number(),
@@ -39,6 +44,8 @@ Rules:
 - If several vehicles are visible, describe only the most central and largest one.
 - If there is no vehicle (car, SUV, truck, van, motorcycle), set is_vehicle=false, confidence=0, use "" for text fields, 0 for numbers, a zero box and an empty outline.
 - make / model / generation / year_range: be as specific as the photo allows; use "" for generation if unsure. year_range like "2019-2024".
+- listing_make / listing_model: the names a North American used-car listing site files this car under, for a price search. Use the base model line without trim or engine, e.g. "BMW" + "3 Series" (not "330i"), "Mercedes-Benz" + "C-Class", "Porsche" + "911", "Ford" + "F-150". Keep separate performance models separate, e.g. "M3", "RS Q8". Use "" if you cannot tell the model.
+- year_min / year_max: first and last model year of this generation as integers, matching year_range. For a generation still on sale use the current model year as year_max. Use 0 for both if unsure.
 - body_type: one of sedan, coupe, hatchback, suv, pickup, van, wagon, convertible, sports, motorcycle, other.
 - color: the paint colour in Simplified Chinese, e.g. "白色", "深蓝色".
 - confidence: 0-1, how sure you are about make and model.

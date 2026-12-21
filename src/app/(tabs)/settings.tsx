@@ -1,33 +1,54 @@
 import { useState } from 'react';
-import { ActivityIndicator, Alert, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { describeAnthropicError, DEFAULT_ANTHROPIC_MODEL, testAnthropicKey } from '@/ai/anthropic';
-import { PROVIDERS, type ProviderId, type ProviderInfo } from '@/ai/providers';
+import { PROVIDERS, type ProviderId } from '@/ai/providers';
 import { ApiKeyDialog } from '@/components/api-key-dialog';
 import { Card, ScreenHeader, SectionLabel } from '@/components/ui';
-import { deleteApiKey, maskKey, setApiKey, useApiKeys } from '@/settings/keys';
+import { CURRENCY_OF, PriceApiError, testMarketKey, type Country } from '@/pricing/marketcheck';
+import { deleteApiKey, maskKey, setApiKey, useApiKeys, type KeyId } from '@/settings/keys';
+import { getRegion, setRegion } from '@/settings/preferences';
 import { Colors, Radius, Spacing, Type } from '@/theme';
 
-const PROVIDER_IDS = PROVIDERS.map((p) => p.id);
+interface KeyEntry {
+  id: KeyId;
+  label: string;
+  keyHint: string;
+  available: boolean;
+}
 
-type TestState = { status: 'testing' } | { status: 'ok'; models: number } | { status: 'error'; message: string };
+const MARKETCHECK: KeyEntry = {
+  id: 'marketcheck',
+  label: 'MarketCheck',
+  keyHint: 'mc_live_...',
+  available: true,
+};
+const MARKETCHECK_SIGNUP = 'https://developers.marketcheck.com/sign-up?plan=free';
+const KEY_IDS: readonly KeyId[] = [...PROVIDERS.map((p) => p.id), MARKETCHECK.id];
+const REGIONS: Record<Country, string> = { ca: '加拿大', us: '美国' };
+
+type TestState = { status: 'testing' } | { status: 'ok'; message: string } | { status: 'error'; message: string };
 
 export default function SettingsScreen() {
   const [provider, setProvider] = useState<ProviderId>('anthropic');
-  const [currency, setCurrency] = useState<'$' | '¥'>('$');
-  const { keys, loaded, reload } = useApiKeys(PROVIDER_IDS);
-  const [editing, setEditing] = useState<ProviderInfo | null>(null);
-  const [tests, setTests] = useState<Partial<Record<ProviderId, TestState>>>({});
+  const [region, setRegionState] = useState<Country>(getRegion);
+  const { keys, loaded, reload } = useApiKeys(KEY_IDS);
+  const [editing, setEditing] = useState<KeyEntry | null>(null);
+  const [tests, setTests] = useState<Partial<Record<KeyId, TestState>>>({});
 
-  async function runTest(id: ProviderId, key: string) {
-    if (id !== 'anthropic') return;
+  async function runTest(id: KeyId, key: string) {
+    if (id !== 'anthropic' && id !== 'marketcheck') return;
     setTests((t) => ({ ...t, [id]: { status: 'testing' } }));
     try {
-      const models = await testAnthropicKey(key);
-      setTests((t) => ({ ...t, [id]: { status: 'ok', models } }));
+      const message =
+        id === 'marketcheck'
+          ? `${REGIONS[region]}在售二手 Toyota ${(await testMarketKey(key, region)).toLocaleString('en-US')} 辆`
+          : `可用模型 ${await testAnthropicKey(key)} 个`;
+      setTests((t) => ({ ...t, [id]: { status: 'ok', message } }));
     } catch (e) {
-      setTests((t) => ({ ...t, [id]: { status: 'error', message: describeAnthropicError(e) } }));
+      const message = e instanceof PriceApiError ? e.message : describeAnthropicError(e);
+      setTests((t) => ({ ...t, [id]: { status: 'error', message } }));
     }
   }
 
@@ -40,7 +61,7 @@ export default function SettingsScreen() {
     runTest(id, key);
   }
 
-  function confirmDelete(p: ProviderInfo) {
+  function confirmDelete(p: KeyEntry) {
     const doDelete = async () => {
       await deleteApiKey(p.id);
       setTests((t) => ({ ...t, [p.id]: undefined }));
@@ -50,10 +71,36 @@ export default function SettingsScreen() {
       doDelete();
       return;
     }
-    Alert.alert(`删除 ${p.label} Key？`, '删除后需要重新填写才能使用这家的模型。', [
+    Alert.alert(`删除 ${p.label} Key？`, '删除后需要重新填写才能使用。', [
       { text: '取消', style: 'cancel' },
       { text: '删除', style: 'destructive', onPress: doDelete },
     ]);
+  }
+
+  function renderKey(p: KeyEntry) {
+    const key = keys[p.id];
+    const test = tests[p.id];
+    return (
+      <View style={styles.keyBlock}>
+        <View style={styles.keyRow}>
+          <View style={{ flexShrink: 1 }}>
+            <Text style={Type.body}>{p.label}</Text>
+            <Text style={[styles.muted, styles.keyText]}>
+              {key ? maskKey(key) : p.available ? '未设置' : '将在 M3.5 接入'}
+            </Text>
+          </View>
+          <View style={styles.keyRight}>
+            {key && p.available && <SmallButton label="测试" onPress={() => runTest(p.id, key)} />}
+            {key ? (
+              <SmallButton label="删除" onPress={() => confirmDelete(p)} />
+            ) : (
+              <SmallButton label="添加" disabled={!p.available} onPress={() => setEditing(p)} />
+            )}
+          </View>
+        </View>
+        {test && <TestResult state={test} />}
+      </View>
+    );
   }
 
   const current = PROVIDERS.find((p) => p.id === provider)!;
@@ -91,42 +138,37 @@ export default function SettingsScreen() {
           <SectionLabel>API Keys</SectionLabel>
           {!loaded && <ActivityIndicator color={Colors.neonPink} />}
           {loaded &&
-            PROVIDERS.map((p, i) => {
-              const key = keys[p.id];
-              const test = tests[p.id];
-              return (
-                <View key={p.id} style={[styles.keyBlock, i > 0 && styles.divider]}>
-                  <View style={styles.keyRow}>
-                    <View style={{ flexShrink: 1 }}>
-                      <Text style={Type.body}>{p.label}</Text>
-                      <Text style={[styles.muted, styles.keyText]}>
-                        {key ? maskKey(key) : p.available ? '未设置' : '将在 M3.5 接入'}
-                      </Text>
-                    </View>
-                    <View style={styles.keyRight}>
-                      {key && p.available && (
-                        <SmallButton label="测试" onPress={() => runTest(p.id, key)} />
-                      )}
-                      {key ? (
-                        <SmallButton label="删除" onPress={() => confirmDelete(p)} />
-                      ) : (
-                        <SmallButton label="添加" disabled={!p.available} onPress={() => setEditing(p)} />
-                      )}
-                    </View>
-                  </View>
-                  {test && <TestResult state={test} />}
-                </View>
-              );
-            })}
+            PROVIDERS.map((p, i) => (
+              <View key={p.id} style={i > 0 && styles.divider}>
+                {renderKey(p)}
+              </View>
+            ))}
         </Card>
 
         <Card>
-          <SectionLabel>其他</SectionLabel>
-          <View style={styles.keyRow}>
-            <Text style={Type.body}>货币显示</Text>
+          <SectionLabel>二手车价格</SectionLabel>
+          <Text style={styles.muted}>
+            扫到车后去查车商网站上的在售价，不填 Key 就显示 AI 估价。免费账号每月 500 次：每辆车用 1–2 次，点一次测试用 1 次。
+          </Text>
+          {loaded && renderKey(MARKETCHECK)}
+          {loaded && !keys.marketcheck && (
+            <View style={styles.keyRow}>
+              <SmallButton label="去注册拿 Key" onPress={() => Linking.openURL(MARKETCHECK_SIGNUP)} />
+            </View>
+          )}
+          <View style={[styles.keyRow, { marginTop: Spacing.lg }]}>
+            <Text style={Type.body}>价格地区</Text>
             <View style={[styles.segment, { flexWrap: 'nowrap' }]}>
-              {(['$', '¥'] as const).map((c) => (
-                <SegmentButton key={c} label={c} active={currency === c} onPress={() => setCurrency(c)} />
+              {(['ca', 'us'] as const).map((c) => (
+                <SegmentButton
+                  key={c}
+                  label={`${REGIONS[c]} ${CURRENCY_OF[c]}`}
+                  active={region === c}
+                  onPress={() => {
+                    setRegion(c);
+                    setRegionState(c);
+                  }}
+                />
               ))}
             </View>
           </View>
@@ -148,7 +190,7 @@ function TestResult({ state }: { state: TestState }) {
     );
   }
   if (state.status === 'ok') {
-    return <Text style={[styles.testText, { color: Colors.scanGreen }]}>✓ 连接成功，可用模型 {state.models} 个</Text>;
+    return <Text style={[styles.testText, { color: Colors.scanGreen }]}>✓ 连接成功，{state.message}</Text>;
   }
   return <Text style={[styles.testText, { color: Colors.danger }]}>✗ {state.message}</Text>;
 }

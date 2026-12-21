@@ -15,8 +15,10 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { describeRecognitionError, MissingKeyError, recognizeVehicle, type Recognition } from '@/ai/recognize';
 import { ScanOverlay } from '@/components/scan-overlay';
 import { ScreenHeader } from '@/components/ui';
+import { VehicleCard } from '@/components/vehicle-card';
 import { VehicleWrap } from '@/components/vehicle-wrap';
-import { formatUsd, rarityFor } from '@/game/stats';
+import { formatMoney, rarityFor, rollAccess, type Access } from '@/game/stats';
+import { priceFor, type PriceQuote } from '@/pricing';
 import { compressPhoto, type CompressedPhoto } from '@/scan/capture';
 import { Colors, Radius, Rarity, Spacing, Type } from '@/theme';
 
@@ -40,6 +42,11 @@ export default function ScanScreen() {
   const [frozenUri, setFrozenUri] = useState<string | null>(null);
   const [error, setError] = useState<{ message: string; needsKey: boolean } | null>(null);
   const [result, setResult] = useState<Recognition | null>(null);
+  const [price, setPrice] = useState<PriceQuote | null>(null);
+  const [access, setAccess] = useState<Access>('LOCKED');
+  const [cardOpen, setCardOpen] = useState(false);
+  // 每次扫描 / 重置加一，迟到的查价结果据此丢弃
+  const scanId = useRef(0);
   const [viewport, setViewport] = useState({ width: 0, height: 0 });
   const [todayCount, setTodayCount] = useState(0);
   const router = useRouter();
@@ -59,6 +66,7 @@ export default function ScanScreen() {
     }
     if (!cameraRef.current || !cameraReady || !isFocused) return;
 
+    const id = ++scanId.current;
     setPhase('scanning');
     setError(null);
     haptic(() => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light));
@@ -80,9 +88,16 @@ export default function ScanScreen() {
       }
 
       setResult(recognition);
+      setPrice(null);
+      setAccess(rollAccess());
       setTodayCount((n) => n + 1);
       setPhase('done');
       haptic(() => Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success));
+
+      // 先亮结果，价格查到了再补上
+      priceFor(recognition.raw).then((quote) => {
+        if (scanId.current === id) setPrice(quote);
+      });
     } catch (e) {
       await minDelay;
       setError({ message: describeRecognitionError(e), needsKey: e instanceof MissingKeyError });
@@ -95,6 +110,9 @@ export default function ScanScreen() {
     !!permission?.granted && phase !== 'scanning' && (phase !== 'idle' || (cameraReady && isFocused));
 
   function reset() {
+    scanId.current++;
+    setCardOpen(false);
+    setPrice(null);
     setPhase('idle');
     setFrozenUri(null);
     setError(null);
@@ -102,7 +120,11 @@ export default function ScanScreen() {
   }
 
   const raw = result?.raw;
-  const rarity = raw ? rarityFor(raw.estimated_value_usd, raw.is_classic_or_limited) : null;
+  const rarity = raw && price ? Rarity[rarityFor(price.median, price.currency, raw.is_classic_or_limited)] : null;
+  const accent = rarity?.color ?? Colors.neonPink;
+  const priceText = price
+    ? `${price.source === 'estimate' ? 'AI 估价 ' : ''}${formatMoney(price.median, price.currency)}`
+    : '查价中…';
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
@@ -145,7 +167,7 @@ export default function ScanScreen() {
 
             <ScanOverlay active={phase === 'scanning'} />
 
-            {phase === 'done' && result && raw && rarity && (
+            {phase === 'done' && result && raw && (
               <>
                 <VehicleWrap
                   outline={result.outline}
@@ -154,11 +176,11 @@ export default function ScanScreen() {
                   width={viewport.width}
                   height={viewport.height}
                   title={`${raw.make} ${raw.model}`}
-                  subtitle={`${formatUsd(raw.estimated_value_usd)} · ${Rarity[rarity].label}`}
-                  accent={Rarity[rarity].color}
+                  subtitle={rarity ? `${priceText} · ${rarity.label}` : priceText}
+                  accent={accent}
                 />
-                <View style={[styles.resultChip, { borderColor: Rarity[rarity].color }]}>
-                  <Text style={[styles.resultTitle, { color: Rarity[rarity].color }]}>
+                <View style={[styles.resultChip, { borderColor: accent }]}>
+                  <Text style={[styles.resultTitle, { color: accent }]}>
                     {raw.confidence < 0.5 ? 'UNVERIFIED' : 'VEHICLE IDENTIFIED'}
                   </Text>
                   <Text style={styles.resultName} numberOfLines={1}>
@@ -167,8 +189,18 @@ export default function ScanScreen() {
                   <Text style={styles.resultMeta} numberOfLines={1}>
                     {[raw.year_range, raw.body_type, raw.color].filter(Boolean).join(' · ')}
                   </Text>
-                  <Text style={styles.resultNote}>完整车辆卡片在 M4 · 点按钮继续扫描</Text>
+                  <Pressable style={styles.chipButton} onPress={() => setCardOpen(true)} accessibilityRole="button">
+                    <Text style={styles.chipButtonText}>查看车辆卡片</Text>
+                  </Pressable>
                 </View>
+                <VehicleCard
+                  visible={cardOpen}
+                  raw={raw}
+                  photoUri={photo?.uri ?? null}
+                  price={price}
+                  access={access}
+                  onClose={() => setCardOpen(false)}
+                />
               </>
             )}
 

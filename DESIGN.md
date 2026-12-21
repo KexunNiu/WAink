@@ -1,9 +1,11 @@
-# WAink 扫车 App — 设计方案 v0.2
+# WAink 扫车 App — 设计方案 v0.3
+
+> v0.3：加入二手车价格工具（MarketCheck，见 7.5），卡片显示真实市场价；记录车身包裹特效；去掉实时识别。
 
 > v0.2：加入多厂商（Anthropic / OpenAI / Gemini / DeepSeek）、API Key 入口、模型切换与弃用模型自动下线。
 
 > 自用的 GTA6 风格 WAiNK 扫车 app。拍一辆真车 → AI 识别 → 弹出游戏风格的车辆卡片 → 收进图鉴。
-> 状态：设计阶段，尚未写代码。日期：2026-12-20
+> 状态：M1–M4 已写完，M4 待真机验证；M3.5、M5、M6 未做。日期：2026-12-20
 
 ---
 
@@ -12,7 +14,7 @@
 **MVP 要做的**
 - 相机取景扫车，带扫描动画和震动反馈
 - AI 识别车型（品牌 / 型号 / 年代 / 车身类型 / 颜色）
-- 生成 WAiNK 风格的车辆卡片（估价、安保、追踪器等字段）
+- 生成 WAiNK 风格的车辆卡片（二手车市场价、安保、追踪器等字段）
 - 图鉴：扫过的车按车型去重收集，显示进度和稀有度
 - 全部数据存在手机本地
 
@@ -37,6 +39,7 @@
 | 照片存储 | expo-file-system | 存在 app 私有目录 |
 | 密钥存储 | expo-secure-store | 每家厂商一个 API Key，分开存 |
 | AI 识别 | 多厂商适配层：Anthropic / OpenAI / Google Gemini / DeepSeek | 见第 7 节 |
+| 二手车价格 | MarketCheck API | 汇总加拿大 / 美国车商在售车源，见 7.5 |
 | 数据校验 | zod | 不管哪家模型返回，都按同一个 schema 校验 |
 
 **为什么不用后端**：自用，API Key 只在自己手机上，在设置页填入、存进 SecureStore。省掉服务器。以后要给朋友用再加一个代理层（比如 Cloudflare Worker）把 Key 藏起来。
@@ -83,6 +86,9 @@
 - 顶部：WAink logo + 今日扫描数
 - 底部：大圆形扫描按钮（点按拍照）、左下角最近一张缩略图（点进去看卡片）
 - 扫描中：绿色 / 霓虹扫描线从上往下扫过画面，"SCANNING..."文字闪烁，按钮变成进度环
+- 识别成功：淡粉 / 淡紫 / 淡青的细边包住车身，一道很淡的波浪从车中心扩散到轮廓后消失，只在车身内部出现一次
+- 画面下方先显示车型和价格（查价时显示"查价中…"），点"查看车辆卡片"打开完整卡片，这样不会挡住特效
+- 试过在手机上实时识别并包裹车身，轮廓不准、速度慢，已去掉
 
 ### 4.2 车辆卡片（Modal，从底部滑出）
 ```
@@ -96,8 +102,11 @@
 │  ACCESS      LOCKED           │
 │  SECURITY    ■■■■□  ADVANCED  │
 │  TRACKER     DETECTED         │
-│  SELL VALUE  $68,500          │
-│  REGISTER    $2,740           │
+│  SELL VALUE  C$61,900         │
+│  REGISTER    C$2,480          │
+│  RANGE  C$54,800 – C$72,500   │
+│  加拿大车商在售 128 辆的中位数  │
+│  [车源 1] [车源 2] [车源 3]     │
 ├──────────────────────────────┤
 │  速度 ■■■■■□  加速 ■■■■■■     │
 │  操控 ■■■■■□  刹车 ■■■■□□     │
@@ -107,6 +116,9 @@
 ```
 - 首次收集：右上角 "NEW!" 标签 + 卡片边框发光
 - 数值从 0 滚动到目标值（0.6 秒）
+- 价格下面写明来源：市场价标地区、车源数量和查询日期；没有市场价时标"AI 估价"和原因
+- 最多列 3 条在售车源（标题、里程、城市、价格），点开跳到车商网页
+- 实际排版里价格区放在 ACCESS 上面；"保存到图鉴"在 M5 加
 
 ### 4.3 图鉴页
 - 顶部进度条：`已收集 37 / ∞` 与稀有度分布（普通 / 少见 / 稀有 / 史诗 / 传说）
@@ -145,8 +157,11 @@ DeepSeek    未设置                 [添加]
 - "测试"= 拉一次该厂商的模型列表，成功显示 ✓ 和可用视觉模型数量，失败显示原因（Key 无效 / 网络不通 / 额度不足）
 - 每家可选填 **自定义 Base URL**（高级选项，折叠），方便走代理或中转
 
-**③ 其他**
-- 货币显示：$（游戏风）/ ¥
+**③ 二手车价格**
+- MarketCheck Key 的添加 / 测试 / 删除，和注册入口
+- 价格地区：加拿大（CAD，默认）/ 美国（USD）
+
+**④ 其他**
 - 扫描音效、震动开关
 - 导出 / 清空图鉴
 
@@ -176,13 +191,14 @@ DeepSeek    未设置                 [添加]
 | 字段 | 来源 | 规则 |
 |---|---|---|
 | 品牌 / 型号 / 代际 / 车身 / 颜色 | AI 识别 | 直接来自返回结果 |
-| SELL VALUE（估价） | AI 估算 | 该车型二手市场的大致价格（美元） |
-| COST TO REGISTER（上牌费） | 计算 | 估价 × 4%，取整到 10 |
+| SELL VALUE（市场价） | 价格工具 | 同车型同代在售二手车要价的中位数；查不到时用 AI 估价（美元）并标明 |
+| RANGE（价格区间） | 价格工具 | 在售要价的 25%–75% 分位 |
+| COST TO REGISTER（上牌费） | 计算 | 价格 × 4%，取整到 10，币种跟随价格 |
 | SECURITY（安保等级 1–5） | AI 推断 | 根据品牌定位和原厂防盗配置估计：经济车 1–2，主流 2–3，豪华 4，超跑 5 |
 | TRACKER（追踪器） | 计算 | 安保 ≥ 4 时显示 DETECTED，否则按车型哈希值有 20% 概率出现 |
 | ACCESS（车门状态） | 随机 | 每次扫描随机：LOCKED 85% / UNLOCKED 15%，纯氛围 |
 | 性能条（速度 / 加速 / 操控 / 刹车） | AI 推断 | 1–10 分，按该车型真实性能相对打分 |
-| 稀有度 | 计算 | 按估价分档：<$15k 普通 · <$40k 少见 · <$90k 稀有 · <$250k 史诗 · ≥$250k 传说；另外 AI 标记为"经典车 / 限量车"的自动升一档 |
+| 稀有度 | 计算 | 按价格折成美元分档（加元用固定比例 0.72，只影响分档）：<$15k 普通 · <$40k 少见 · <$90k 稀有 · <$250k 史诗 · ≥$250k 传说；另外 AI 标记为"经典车 / 限量车"的自动升一档 |
 
 "稳定随机" = 用 `品牌+型号` 做哈希当随机种子，保证同一车型结果一致。
 
@@ -232,6 +248,10 @@ interface ProviderConfig { apiKey: string; baseUrl?: string; }
   "model": "911 Carrera",
   "generation": "992",
   "year_range": "2019–2024",
+  "listing_make": "Porsche",
+  "listing_model": "911",
+  "year_min": 2019,
+  "year_max": 2024,
   "body_type": "coupe",
   "color": "white",
   "estimated_value_usd": 68500,
@@ -241,6 +261,7 @@ interface ProviderConfig { apiKey: string; baseUrl?: string; }
   "note": "如果画面里有多辆车，只描述最居中最大的那辆"
 }
 ```
+- `listing_make` / `listing_model` / `year_min` / `year_max` 专门给价格工具用：二手车网站上的车系名，不带配置（"3 Series" 而不是 "330i"）
 - `is_vehicle = false` → 提示"没扫到车辆，请对准车再试"
 - `confidence < 0.5` → 卡片标 UNVERIFIED，允许手动修改车型
 - 画面里多辆车 → 只识别最居中、最大的那辆（写在提示词里）
@@ -307,6 +328,32 @@ interface ProviderConfig { apiKey: string; baseUrl?: string; }
 - Gemini：ai.google.dev/gemini-api/docs/deprecations
 - DeepSeek：api-docs.deepseek.com 的 News / 模型列表
 
+### 7.5 二手车价格工具
+
+**数据来源：MarketCheck API**（`GET /v2/search/car/active`）。它每天汇总加拿大和美国车商网站上的在售车源。
+
+| 方案 | 结论 |
+|---|---|
+| **MarketCheck** | 采用。覆盖加拿大和美国，一次请求直接返回中位数、分位数和车源链接；免费版每月 500 次；手机可直接调用 |
+| Auto.dev | 官网只写美国车商，没找到覆盖加拿大的说明 |
+| 直接抓 AutoTrader 等网站 | 不做。没有找到公开接口，抓取可能违反条款，也不绕过网站的反爬 |
+| 让 AI 联网搜价格 | 不做。更慢、更贵，结果也不稳定 |
+
+**工具接口**（`src/pricing/lookup.ts`）：`lookupPrice(车系 + 年份, AI 估价, 依赖) → PriceQuote`。由 app 在识别后直接调用，不经过 AI 决定，所以换哪家识别模型都能用。
+
+```
+识别完成 → 先显示车型和特效，同时查价
+  ① 24 小时内查过同车系同年份   → 用缓存，不耗额度
+  ② 所选地区在售 ≥ 3 辆         → 中位数 + 区间 + 车源
+  ③ 不足 3 辆，换另一个国家查    → 同上，按那个国家的币种显示
+  ④ 还是不足 / 没 Key / 出错     → AI 估价，并写明原因
+```
+
+- 每辆新车用 1–2 次额度；"没查到"也缓存，避免冷门车反复消耗
+- 单次请求超时 10 秒；出错不缓存，下次扫描会重试
+- Key 存在 SecureStore。MarketCheck 的 Key 放在网址参数里，所以错误提示不带网址
+- 价格是车商**要价**，不是成交价，也没有按车况、里程、配置修正
+
 ---
 
 ## 8. 数据模型
@@ -319,7 +366,7 @@ interface CarModel {
   model: string;
   generation?: string;
   bodyType: string;
-  valueUsd: number;
+  price: PriceQuote;           // 最近一次的价格，含来源、币种和时间（7.5）
   securityLevel: 1 | 2 | 3 | 4 | 5;
   hasTracker: boolean;
   performance: { speed: number; acceleration: number; handling: number; braking: number };
@@ -370,6 +417,8 @@ WAink/
 │  │  ├─ prompt.ts           # 四家共用的识别提示词
 │  │  └─ schema.ts           # JSON Schema + zod 校验
 │  ├─ settings/keys.ts       # 各厂商 API Key、Base URL（SecureStore）
+│  ├─ pricing/               # 价格工具：marketcheck.ts 请求，lookup.ts 缓存和兜底
+│  ├─ settings/preferences.ts # 地区设置、价格缓存（localStorage，由 expo-sqlite 提供）
 │  ├─ game/stats.ts          # 稀有度、上牌费、追踪器、稳定随机
 │  ├─ db/                    # SQLite 读写
 │  ├─ components/            # VehicleCard、ScanOverlay、StatBar…
@@ -387,7 +436,7 @@ WAink/
 | M2 相机 | 取景、拍照、压缩、扫描动画 | 能拍照并看到扫描动画 |
 | M3 识别 | 适配层 + Anthropic 先跑通；设置页 Key 输入 / 测试 | 拍真车能得到正确车型 |
 | M3.5 多厂商 | OpenAI / Gemini / DeepSeek 适配器、模型列表合并、弃用兜底 | 四家都能切换并识别；停用模型不出现 |
-| M4 卡片 | 卡片 UI、字段规则、数字滚动、震动 | 扫完弹出完整卡片 |
+| M4 卡片 | 卡片 UI、字段规则、数字滚动、二手车价格工具 | 扫完能打开完整卡片，看到市场价和来源 |
 | M5 图鉴 | SQLite 存储、网格、筛选、详情页 | 扫过的车都能在图鉴里找到 |
 | M6 打磨 | 音效、NEW! 特效、错误提示、边界情况 | 日常可用 |
 
@@ -395,7 +444,7 @@ WAink/
 
 ## 11. 待你确认
 
-1. **货币**：卡片默认显示 `$`（游戏味）还是 `¥`？
+1. **价格地区**：默认加拿大（CAD），可在设置里换成美国（USD）。不再提供 `¥`，因为没有中国的数据来源
 2. **远程模型清单放哪**：建议放一个你自己的 GitHub 仓库（raw 文件地址），也可以先只用内置版
 3. **iPhone 安装**：没有 Mac 的话 iPhone 只能用 Expo Go 跑（足够自用）；要独立安装包需要 Apple 开发者账号（$99/年）+ EAS 云构建。
 4. **扫描按钮**：点按拍照，还是像游戏里一样"长按瞄准、松开扫描"？

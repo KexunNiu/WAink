@@ -1,16 +1,15 @@
 import { useState } from 'react';
 import { KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
-import type { ProviderInfo } from '@/ai/providers';
 import { Colors, Radius, Spacing, Type } from '@/theme';
 
-/** 输入 / 替换某个厂商的 API Key */
+/** 输入 / 替换某个服务的 API Key */
 export function ApiKeyDialog({
   provider,
   onCancel,
   onSave,
 }: {
-  provider: ProviderInfo | null;
+  provider: { label: string; keyHint: string } | null;
   onCancel: () => void;
   onSave: (key: string) => void;
 }) {

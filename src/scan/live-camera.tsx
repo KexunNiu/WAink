@@ -36,9 +36,9 @@ interface Props {
 }
 
 /** 车的位置（中心）每帧跟上多少：手一晃车就在画面里挪，这个要跟得快 */
-const CENTER_FOLLOW = 0.35;
+const CENTER_FOLLOW = 0.75;
 /** 车的形状（各方向离中心多远）每帧跟上多少：模型每帧给的边缘都在抖，这个要慢 */
-const SHAPE_FOLLOW = 0.3;
+const SHAPE_FOLLOW = 0.55;
 /** 每个点移动不到这么多像素就当没动，消掉静止时的细碎抖动 */
 const DEAD_ZONE = 2.5;
 

@@ -11,6 +11,10 @@ export const Colors = {
   sunsetOrange: '#FF8A3D',
   teal: '#2EE6D6',
   scanGreen: '#3DFF8A',
+  // 扫车光效用的淡霓虹色
+  glowPink: '#FF9BD8',
+  glowLilac: '#B9A4FF',
+  glowCyan: '#8DF3FF',
   warning: '#FFC53D',
   danger: '#FF4D4D',
 } as const;

@@ -255,20 +255,22 @@ export default function LiveCamera({ isActive, detect, onReady, onOutline, onErr
             if (v > mx) mx = v;
             sum += v;
           }
-          const ramp = ' .:-=+*#%@';
-          const G = 24;
-          let art = '';
+          // 64×64 RGB，每个通道两位十六进制
+          const G = 64;
+          const hex = '0123456789abcdef';
+          let dump = '';
           for (let gy = 0; gy < G; gy++) {
             for (let gx = 0; gx < G; gx++) {
               const x = Math.floor(((gx + 0.5) / G) * SEG_SIZE);
               const y = Math.floor(((gy + 0.5) / G) * SEG_SIZE);
               const i = (y * SEG_SIZE + x) * 3;
-              const l = (px[i] + px[i + 1] + px[i + 2]) / 3 / (mx > 1.5 ? 255 : 1);
-              art += ramp[Math.min(ramp.length - 1, Math.max(0, Math.floor(l * ramp.length)))];
+              for (let c = 0; c < 3; c++) {
+                const v = Math.min(255, Math.max(0, Math.round(px[i + c] * (mx > 1.5 ? 1 : 255))));
+                dump += hex[v >> 4] + hex[v & 15];
+              }
             }
-            art += '\n';
           }
-          thumb = `长度 ${px.length}，最小 ${mn.toFixed(2)}，最大 ${mx.toFixed(2)}，平均 ${(sum / px.length).toFixed(2)}\n${art}`;
+          thumb = `长度 ${px.length}，最小 ${mn.toFixed(2)}，最大 ${mx.toFixed(2)}，平均 ${(sum / px.length).toFixed(2)} IMG64:${dump}`;
         }
 
         const started = Date.now();

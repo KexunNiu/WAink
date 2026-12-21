@@ -49,7 +49,7 @@ export function ScanOverlay({ active }: { active: boolean }) {
       </Animated.View>
       <View style={styles.labelWrap}>
         <Animated.Text style={[styles.label, textStyle]}>SCANNING...</Animated.Text>
-        <Text style={styles.sub}>正在分析车辆</Text>
+        <Text style={styles.sub}>正在分析车辆 · 再按一次取消</Text>
       </View>
     </View>
   );

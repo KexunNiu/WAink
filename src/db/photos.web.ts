@@ -9,3 +9,5 @@ export function photoUri(name: string): string {
 }
 
 export function removePhoto(_name: string) {}
+
+export function removeAllPhotos() {}

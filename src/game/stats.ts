@@ -28,6 +28,11 @@ export function registerCost(value: number): number {
   return Math.round((value * 0.04) / 10) * 10;
 }
 
+/** 显示用的车名；AI 偶尔认出是车但说不出型号 */
+export function carName({ make, model }: { make: string; model: string }): string {
+  return `${make} ${model}`.trim() || '未知车型';
+}
+
 export function clampLevel(value: number, max: number): number {
   return Math.min(max, Math.max(1, Math.round(value) || 1));
 }

@@ -16,6 +16,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import type { RawRecognition } from '@/ai/schema';
 import {
+  carName,
   clampLevel,
   formatMoney,
   hasTracker,
@@ -93,7 +94,7 @@ export function VehicleDetails({ raw, photoUri, price, access, isNew }: VehicleD
 
       <View>
         <Text style={styles.name}>
-          {raw.make} {raw.model}
+          {carName(raw)}
         </Text>
         <Text style={styles.meta}>
           {[raw.year_range, raw.body_type, raw.color].filter(Boolean).join(' · ')}

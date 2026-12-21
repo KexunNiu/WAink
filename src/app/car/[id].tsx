@@ -5,9 +5,13 @@ import { useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import type { RawRecognition } from '@/ai/schema';
+import { CorrectionDialog } from '@/components/correction-dialog';
 import { SectionLabel } from '@/components/ui';
 import { VehicleDetails } from '@/components/vehicle-card';
-import { deleteCar, listScans, type SavedScan } from '@/db/collection';
+import { correctScan, deleteCar, listScans, savePrice, type SavedScan } from '@/db/collection';
+import { priceFor } from '@/pricing';
+import { compressPhoto } from '@/scan/capture';
 import { Colors, Radius, Spacing, Type } from '@/theme';
 
 const formatDate = (time: number) =>
@@ -18,6 +22,7 @@ export default function CarScreen() {
   const router = useRouter();
   const [scans, setScans] = useState<SavedScan[] | null>(null);
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [correcting, setCorrecting] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -32,6 +37,17 @@ export default function CarScreen() {
   function goBack() {
     if (router.canGoBack()) router.back();
     else router.replace('/collection');
+  }
+
+  async function applyCorrection(raw: RawRecognition) {
+    if (!scan) return;
+    const { carId } = await correctScan(scan.id, raw);
+    setCorrecting(false);
+    setScans(null);
+    const quote = await priceFor(raw);
+    await savePrice(scan.id, raw, quote).catch(() => {});
+    if (carId === id) setScans(await listScans(id).catch(() => []));
+    else router.replace({ pathname: '/car/[id]', params: { id: carId } });
   }
 
   function confirmDelete() {
@@ -63,9 +79,18 @@ export default function CarScreen() {
           <Ionicons name="chevron-back" size={28} color={Colors.text} />
         </Pressable>
         {scan && (
-          <Pressable onPress={confirmDelete} hitSlop={12} accessibilityRole="button" accessibilityLabel="删除这款车">
-            <Ionicons name="trash-outline" size={22} color={Colors.textMuted} />
-          </Pressable>
+          <View style={styles.actions}>
+            <Pressable
+              onPress={() => setCorrecting(true)}
+              hitSlop={12}
+              accessibilityRole="button"
+              accessibilityLabel="修改车型">
+              <Ionicons name="create-outline" size={23} color={Colors.textMuted} />
+            </Pressable>
+            <Pressable onPress={confirmDelete} hitSlop={12} accessibilityRole="button" accessibilityLabel="删除这款车">
+              <Ionicons name="trash-outline" size={22} color={Colors.textMuted} />
+            </Pressable>
+          </View>
         )}
       </View>
 
@@ -108,6 +133,14 @@ export default function CarScreen() {
           </View>
         </ScrollView>
       )}
+      {correcting && scan && (
+        <CorrectionDialog
+          raw={scan.raw}
+          photo={() => compressPhoto({ uri: scan.photoUri, width: 0, height: 0 })}
+          onCancel={() => setCorrecting(false)}
+          onSave={applyCorrection}
+        />
+      )}
     </SafeAreaView>
   );
 }
@@ -121,6 +154,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.lg,
     paddingVertical: Spacing.sm,
   },
+  actions: { flexDirection: 'row', gap: Spacing.xl },
   content: { padding: Spacing.lg, gap: Spacing.lg },
   history: { paddingTop: Spacing.lg, borderTopWidth: 1, borderTopColor: Colors.cardBorder },
   note: { color: Colors.textMuted, fontSize: 13, lineHeight: 20 },

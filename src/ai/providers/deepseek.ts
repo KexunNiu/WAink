@@ -28,7 +28,7 @@ export const deepseek: VisionProvider = {
   async recognize(apiKey, model, image) {
     // 只有 JSON 模式，不能强制 schema，所以把 schema 写进提示词。
     // 文档没说明坐标基准，用归一化坐标，不受图片被缩放的影响。
-    const prompt = `${buildPrompt(image.width, image.height, 'normalized')}
+    const prompt = `${buildPrompt(image, 'normalized')}
 
 Answer with one JSON object only, matching this JSON Schema exactly:
 ${JSON.stringify(recognitionJsonSchema())}`;

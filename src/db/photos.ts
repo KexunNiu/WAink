@@ -17,6 +17,11 @@ export function photoUri(name: string): string {
   return new File(folder(), name).uri;
 }
 
+export function removeAllPhotos() {
+  const dir = folder();
+  if (dir.exists) dir.delete();
+}
+
 export function removePhoto(name: string) {
   const file = new File(folder(), name);
   if (file.exists) file.delete();

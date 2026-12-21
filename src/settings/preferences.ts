@@ -31,3 +31,14 @@ export function readJson<T>(key: string): T | null {
 export function writeJson(key: string, value: unknown) {
   localStorage.setItem(`waink.${key}`, JSON.stringify(value));
 }
+
+/** 音效和震动开关，默认都开 */
+export type FeedbackSetting = 'sound' | 'haptics';
+
+export function isFeedbackOn(setting: FeedbackSetting): boolean {
+  return readJson<boolean>(setting) ?? true;
+}
+
+export function setFeedbackOn(setting: FeedbackSetting, on: boolean) {
+  writeJson(setting, on);
+}

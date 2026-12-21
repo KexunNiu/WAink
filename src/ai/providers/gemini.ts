@@ -47,7 +47,7 @@ export const gemini: VisionProvider = {
         store: false,
         input: [
           // Gemini 的坐标固定用 0-1000 归一化
-          { type: 'text', text: buildPrompt(image.width, image.height, 'normalized') },
+          { type: 'text', text: buildPrompt(image, 'normalized') },
           { type: 'image', data: image.base64, mime_type: 'image/jpeg' },
         ],
         response_format: { type: 'text', mime_type: 'application/json', schema: recognitionJsonSchema() },

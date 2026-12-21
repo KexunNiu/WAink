@@ -56,7 +56,7 @@ export const openai: VisionProvider = {
           {
             role: 'user',
             content: [
-              { type: 'input_text', text: buildPrompt(image.width, image.height) },
+              { type: 'input_text', text: buildPrompt(image) },
               { type: 'input_image', image_url: `data:image/jpeg;base64,${image.base64}`, detail: 'high' },
             ],
           },

@@ -38,6 +38,11 @@ export const RecognitionSchema = z.object({
 export type RawRecognition = z.infer<typeof RecognitionSchema>;
 export type Point = z.infer<typeof PointSchema>;
 
+export interface CarName {
+  make: string;
+  model: string;
+}
+
 /** 去掉 $schema 标记的 JSON Schema，给不用 zod 的厂商 */
 export function recognitionJsonSchema(): Record<string, unknown> {
   const { $schema: _, ...schema } = z.toJSONSchema(RecognitionSchema);
@@ -67,16 +72,23 @@ export function parseRecognition(text: string, normalizedTo?: { width: number; h
   };
 }
 
-export function buildPrompt(width: number, height: number, coordinates: 'pixels' | 'normalized' = 'pixels'): string {
+export function buildPrompt(
+  { width, height, confirmed }: { width: number; height: number; confirmed?: CarName },
+  coordinates: 'pixels' | 'normalized' = 'pixels',
+): string {
   const coordinateRule =
     coordinates === 'pixels'
       ? `The image is ${width}x${height} pixels. Give every coordinate as absolute pixel positions in this image (origin top-left, x to the right, y down).`
       : 'Give every coordinate normalized to 0-1000 (origin top-left): x is 0 at the left edge and 1000 at the right edge, y is 0 at the top edge and 1000 at the bottom edge.';
+  const confirmedRule = confirmed
+    ? `
+- The owner says the main vehicle is ${JSON.stringify(`${confirmed.make} ${confirmed.model}`.trim())}. Trust this over your own identification: set is_vehicle=true and confidence=1, use the official spelling for make and model, and fill every other field for that car. Pick the generation and years that fit the photo best.`
+    : '';
   return `You are the vehicle scanner of a car-collecting game. Look at the photo and identify the main vehicle.
 
 ${coordinateRule}
 
-Rules:
+Rules:${confirmedRule}
 - If several vehicles are visible, describe only the most central and largest one.
 - If there is no vehicle (car, SUV, truck, van, motorcycle), set is_vehicle=false, confidence=0, use "" for text fields, 0 for numbers, a zero box and an empty outline.
 - make / model / generation / year_range: be as specific as the photo allows; use "" for generation if unsure. year_range like "2019-2024".

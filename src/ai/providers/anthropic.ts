@@ -59,7 +59,7 @@ export const anthropic: VisionProvider = {
             role: 'user',
             content: [
               { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: image.base64 } },
-              { type: 'text', text: buildPrompt(image.width, image.height) },
+              { type: 'text', text: buildPrompt(image) },
             ],
           },
         ],

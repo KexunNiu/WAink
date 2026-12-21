@@ -1,9 +1,11 @@
-import type { RawRecognition } from '../schema';
+import type { CarName, RawRecognition } from '../schema';
 
 export interface InputImage {
   base64: string;
   width: number;
   height: number;
+  /** 用户手动改过的车型，AI 以它为准 */
+  confirmed?: CarName;
 }
 
 /** 厂商接口返回的一个在线模型。接口没给的信息留空，由模型清单补充。 */

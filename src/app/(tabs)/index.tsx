@@ -1,8 +1,7 @@
 import { CameraView, useCameraPermissions } from 'expo-camera';
-import * as Haptics from 'expo-haptics';
-import { useIsFocused, useRouter } from 'expo-router';
-import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Image, Linking, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useFocusEffect, useIsFocused, useRouter } from 'expo-router';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Image, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, {
   Easing,
   useAnimatedStyle,
@@ -13,12 +12,16 @@ import Animated, {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { describeRecognitionError, MissingKeyError, recognizeVehicle, type Recognition } from '@/ai/recognize';
+import type { RawRecognition } from '@/ai/schema';
+import { CorrectionDialog } from '@/components/correction-dialog';
+import { NewCarBurst } from '@/components/new-car-burst';
 import { ScanOverlay } from '@/components/scan-overlay';
 import { ScreenHeader } from '@/components/ui';
 import { VehicleCard } from '@/components/vehicle-card';
 import { VehicleWrap } from '@/components/vehicle-wrap';
-import { countToday, savePrice, saveScan } from '@/db/collection';
-import { formatMoney, rarityFor, rollAccess, type Access } from '@/game/stats';
+import { correctScan, countToday, savePrice, saveScan } from '@/db/collection';
+import { feedback, prepareFeedback } from '@/feedback';
+import { carName, formatMoney, rarityFor, rollAccess, type Access } from '@/game/stats';
 import { priceFor, type PriceQuote } from '@/pricing';
 import { compressPhoto, type CompressedPhoto } from '@/scan/capture';
 import { Colors, Radius, Rarity, Spacing, Type } from '@/theme';
@@ -27,10 +30,6 @@ type Phase = 'idle' | 'scanning' | 'done' | 'error';
 
 // 扫描动画至少播放这么久，识别再快也让动画完整走一遍
 const MIN_SCAN_MS = 1200;
-
-function haptic(fn: () => Promise<void>) {
-  if (Platform.OS !== 'web') fn().catch(() => {});
-}
 
 export default function ScanScreen() {
   const [permission, requestPermission] = useCameraPermissions();
@@ -47,18 +46,27 @@ export default function ScanScreen() {
   const [access, setAccess] = useState<Access>('LOCKED');
   const [cardOpen, setCardOpen] = useState(false);
   // 入库结果；null 表示还在存
-  const [saved, setSaved] = useState<{ count: number } | 'failed' | null>(null);
+  const [saved, setSaved] = useState<{ id: number; count: number } | 'failed' | null>(null);
+  const [correcting, setCorrecting] = useState(false);
   // 左下角缩略图对应的车，点进去看详情
   const [lastCarId, setLastCarId] = useState<string | null>(null);
   // 每次扫描 / 重置加一，迟到的查价结果据此丢弃
   const scanId = useRef(0);
+  const scanStartedAt = useRef(0);
   const [viewport, setViewport] = useState({ width: 0, height: 0 });
   const [todayCount, setTodayCount] = useState(0);
   const router = useRouter();
 
-  useEffect(() => {
-    countToday().then(setTodayCount, () => {});
-  }, []);
+  useEffect(prepareFeedback, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      // 过了零点、删了车之后数字会变，每次回来都重新数
+      countToday().then(setTodayCount, () => {});
+      // 离开时相机会卸载，回来要等它重新就绪
+      return () => setCameraReady(false);
+    }, []),
+  );
 
   // 瞄准框轻微呼吸
   const scale = useSharedValue(1);
@@ -68,32 +76,46 @@ export default function ScanScreen() {
   const reticleStyle = useAnimatedStyle(() => ({ transform: [{ scale: scale.value }] }));
 
   async function handleScan() {
-    if (phase === 'scanning') return;
-    if (phase === 'done' || phase === 'error') {
+    // 扫描中再按一次是取消；刚按下的瞬间不算，避免连点误触
+    if (phase === 'scanning' && Date.now() - scanStartedAt.current < MIN_SCAN_MS) return;
+    if (phase !== 'idle') {
       reset();
       return;
     }
     if (!cameraRef.current || !cameraReady || !isFocused) return;
 
+    const camera = cameraRef.current;
+    setPhoto(null);
+    await scan(async (id) => {
+      const shot = await camera.takePictureAsync({ quality: 0.9, shutterSound: false });
+      if (scanId.current === id) setFrozenUri(shot.uri);
+      return compressPhoto(shot);
+    });
+  }
+
+  /** 取一张照片去识别。失败后可以用同一张照片再试。 */
+  async function scan(getPhoto: (id: number) => Promise<CompressedPhoto>) {
     const id = ++scanId.current;
+    const cancelled = () => scanId.current !== id;
+    scanStartedAt.current = Date.now();
     setPhase('scanning');
     setError(null);
-    haptic(() => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light));
+    feedback('scan');
     const minDelay = new Promise((r) => setTimeout(r, MIN_SCAN_MS));
 
     try {
-      const shot = await cameraRef.current.takePictureAsync({ quality: 0.9, shutterSound: false });
-      setFrozenUri(shot.uri);
-      const compressed = await compressPhoto(shot);
+      const compressed = await getPhoto(id);
+      if (cancelled()) return;
       setPhoto(compressed);
       setLastCarId(null);
       const recognition = await recognizeVehicle(compressed);
       await minDelay;
+      if (cancelled()) return;
 
       if (!recognition.raw.is_vehicle) {
         setError({ message: '没扫到车辆，对准一辆车再试', needsKey: false });
         setPhase('error');
-        haptic(() => Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning));
+        feedback('noVehicle');
         return;
       }
 
@@ -104,38 +126,58 @@ export default function ScanScreen() {
       setAccess(door);
       setTodayCount((n) => n + 1);
       setPhase('done');
-      haptic(() => Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success));
 
       // 先亮结果，入库和查价在后台做。用户提前开始下一次扫描也照样存完。
       const saving = saveScan(recognition, compressed.uri, door);
       saving.then(
-        ({ carId, count }) => {
-          if (scanId.current === id) setSaved({ count });
+        ({ id: savedId, carId, count }) => {
+          if (cancelled()) return;
+          setSaved({ id: savedId, count });
           setLastCarId(carId);
-          if (count === 1) haptic(() => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy));
+          feedback(count === 1 ? 'newCar' : 'found');
         },
         () => {
-          if (scanId.current === id) setSaved('failed');
+          if (cancelled()) return;
+          setSaved('failed');
+          feedback('found');
         },
       );
       priceFor(recognition.raw).then((quote) => {
-        if (scanId.current === id) setPrice(quote);
-        saving.then((scan) => savePrice(scan.id, quote)).catch(() => {});
+        if (!cancelled()) setPrice(quote);
+        saving.then((s) => savePrice(s.id, recognition.raw, quote)).catch(() => {});
       });
     } catch (e) {
       await minDelay;
+      if (cancelled()) return;
       setError({ message: describeRecognitionError(e), needsKey: e instanceof MissingKeyError });
       setPhase('error');
-      haptic(() => Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error));
+      feedback('error');
     }
   }
 
+  async function applyCorrection(corrected: RawRecognition) {
+    if (!result || !saved || saved === 'failed') return;
+    const { carId, count } = await correctScan(saved.id, corrected);
+    // 换一个编号，按旧车型查的价格回来时会被丢弃
+    const id = ++scanId.current;
+    setCorrecting(false);
+    setResult({ ...result, raw: corrected });
+    setSaved({ id: saved.id, count });
+    setLastCarId(carId);
+    setPrice(null);
+    if (count === 1) feedback('newCar');
+    const quote = await priceFor(corrected);
+    if (scanId.current === id) setPrice(quote);
+    await savePrice(saved.id, corrected, quote).catch(() => {});
+  }
+
   const canPress =
-    !!permission?.granted && phase !== 'scanning' && (phase !== 'idle' || (cameraReady && isFocused));
+    !!permission?.granted && (phase !== 'idle' || (cameraReady && isFocused));
 
   function reset() {
     scanId.current++;
     setCardOpen(false);
+    setCorrecting(false);
     setPrice(null);
     setPhase('idle');
     setFrozenUri(null);
@@ -199,10 +241,11 @@ export default function ScanScreen() {
                   imageHeight={result.imageHeight}
                   width={viewport.width}
                   height={viewport.height}
-                  title={`${raw.make} ${raw.model}`}
+                  title={carName(raw)}
                   subtitle={rarity ? `${priceText} · ${rarity.label}` : priceText}
                   accent={accent}
                 />
+                {saved && saved !== 'failed' && saved.count === 1 && <NewCarBurst color={accent} />}
                 <View style={[styles.resultChip, { borderColor: accent }]}>
                   <View style={styles.resultHead}>
                     <Text style={[styles.resultTitle, { color: accent }]}>
@@ -217,16 +260,34 @@ export default function ScanScreen() {
                     ) : null}
                   </View>
                   <Text style={styles.resultName} numberOfLines={1}>
-                    {raw.make} {raw.model}
+                    {carName(raw)}
                   </Text>
                   <Text style={styles.resultMeta} numberOfLines={1}>
                     {[raw.year_range, raw.body_type, raw.color].filter(Boolean).join(' · ')}
                   </Text>
                   {result.notice && <Text style={styles.resultNote}>{result.notice}</Text>}
-                  <Pressable style={styles.chipButton} onPress={() => setCardOpen(true)} accessibilityRole="button">
-                    <Text style={styles.chipButtonText}>查看车辆卡片</Text>
-                  </Pressable>
+                  <View style={styles.chipButtons}>
+                    <Pressable style={styles.chipButton} onPress={() => setCardOpen(true)} accessibilityRole="button">
+                      <Text style={styles.chipButtonText}>查看车辆卡片</Text>
+                    </Pressable>
+                    {saved && saved !== 'failed' && (
+                      <Pressable
+                        style={[styles.chipButton, styles.chipButtonQuiet, raw.confidence < 0.5 && styles.chipButtonWarn]}
+                        onPress={() => setCorrecting(true)}
+                        accessibilityRole="button">
+                        <Text style={styles.chipButtonText}>车型不对？</Text>
+                      </Pressable>
+                    )}
+                  </View>
                 </View>
+                {correcting && photo && (
+                  <CorrectionDialog
+                    raw={raw}
+                    photo={() => Promise.resolve(photo)}
+                    onCancel={() => setCorrecting(false)}
+                    onSave={applyCorrection}
+                  />
+                )}
                 <VehicleCard
                   visible={cardOpen}
                   raw={raw}
@@ -245,14 +306,24 @@ export default function ScanScreen() {
                 <Text style={styles.resultNote} numberOfLines={3}>
                   {error.message}
                 </Text>
-                {error.needsKey && (
-                  <Pressable
-                    style={styles.chipButton}
-                    onPress={() => router.navigate('/settings')}
-                    accessibilityRole="button">
-                    <Text style={styles.chipButtonText}>去设置 API Key</Text>
-                  </Pressable>
-                )}
+                <View style={styles.chipButtons}>
+                  {error.needsKey && (
+                    <Pressable
+                      style={styles.chipButton}
+                      onPress={() => router.navigate('/settings')}
+                      accessibilityRole="button">
+                      <Text style={styles.chipButtonText}>去设置 API Key</Text>
+                    </Pressable>
+                  )}
+                  {photo && (
+                    <Pressable
+                      style={[styles.chipButton, error.needsKey && styles.chipButtonQuiet]}
+                      onPress={() => scan(() => Promise.resolve(photo))}
+                      accessibilityRole="button">
+                      <Text style={styles.chipButtonText}>用这张再试</Text>
+                    </Pressable>
+                  )}
+                </View>
               </View>
             )}
           </>
@@ -277,11 +348,11 @@ export default function ScanScreen() {
           style={({ pressed }) => [
             styles.scanButton,
             pressed && { opacity: 0.7 },
-            !canPress && phase !== 'scanning' && { opacity: 0.35 },
+            !canPress && { opacity: 0.35 },
             phase === 'scanning' && { borderColor: Colors.scanGreen, shadowColor: Colors.scanGreen },
           ]}
           accessibilityRole="button"
-          accessibilityLabel={phase === 'idle' ? '扫描' : '继续扫描'}>
+          accessibilityLabel={phase === 'idle' ? '扫描' : phase === 'scanning' ? '取消扫描' : '继续扫描'}>
           {phase === 'scanning' ? (
             <ActivityIndicator color={Colors.scanGreen} size="large" />
           ) : (
@@ -363,9 +434,10 @@ const styles = StyleSheet.create({
   },
   resultName: { ...Type.heading, marginTop: Spacing.xs, textTransform: 'uppercase' },
   resultMeta: { ...Type.mono, fontSize: 13, color: Colors.textMuted, marginTop: 2 },
+  chipButtons: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.sm, marginTop: Spacing.md },
+  chipButtonQuiet: { backgroundColor: Colors.cardBorder },
+  chipButtonWarn: { backgroundColor: 'rgba(255, 197, 61, 0.35)' },
   chipButton: {
-    alignSelf: 'flex-start',
-    marginTop: Spacing.md,
     paddingVertical: Spacing.xs,
     paddingHorizontal: Spacing.md,
     borderRadius: Radius.sm,

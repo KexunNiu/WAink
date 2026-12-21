@@ -1,6 +1,6 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Linking, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import type { ModelInfo } from '@/ai/models';
@@ -17,9 +17,12 @@ import {
 } from '@/ai/registry';
 import { ApiKeyDialog } from '@/components/api-key-dialog';
 import { Card, ScreenHeader, SectionLabel } from '@/components/ui';
+import { deleteAll, listCars } from '@/db/collection';
+import { exportCollection } from '@/db/export';
+import { feedback } from '@/feedback';
 import { CURRENCY_OF, testMarketKey, type Country } from '@/pricing/marketcheck';
 import { deleteApiKey, maskKey, setApiKey, useApiKeys, type KeyId } from '@/settings/keys';
-import { getRegion, setRegion } from '@/settings/preferences';
+import { getRegion, isFeedbackOn, setFeedbackOn, setRegion, type FeedbackSetting } from '@/settings/preferences';
 import { Colors, Radius, Spacing, Type } from '@/theme';
 
 interface KeyEntry {
@@ -211,10 +214,106 @@ export default function SettingsScreen() {
             </View>
           </View>
         </Card>
+
+        <Card>
+          <SectionLabel>音效和震动</SectionLabel>
+          <FeedbackSwitch setting="sound" label="扫描音效" />
+          <FeedbackSwitch setting="haptics" label="震动" />
+        </Card>
+
+        <CollectionCard />
       </ScrollView>
 
       <ApiKeyDialog provider={editing} onCancel={() => setEditing(null)} onSave={handleSave} />
     </SafeAreaView>
+  );
+}
+
+function FeedbackSwitch({ setting, label }: { setting: FeedbackSetting; label: string }) {
+  const [on, setOn] = useState(() => isFeedbackOn(setting));
+  return (
+    <View style={[styles.keyRow, { paddingVertical: Spacing.xs }]}>
+      <Text style={Type.body}>{label}</Text>
+      <Switch
+        value={on}
+        onValueChange={(value) => {
+          setFeedbackOn(setting, value);
+          setOn(value);
+          if (value) feedback('found');
+        }}
+        trackColor={{ true: Colors.neonPink, false: Colors.cardBorder }}
+        thumbColor={Colors.text}
+        accessibilityLabel={label}
+      />
+    </View>
+  );
+}
+
+function CollectionCard() {
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<{ text: string; failed?: boolean } | null>(null);
+
+  async function run(action: () => Promise<string | null>) {
+    setBusy(true);
+    setMessage(null);
+    try {
+      const text = await action();
+      setMessage(text ? { text } : null);
+    } catch {
+      setMessage({ text: '操作失败，请再试一次', failed: true });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const exportAll = () =>
+    run(async () => {
+      const cars = await listCars();
+      if (!cars.length) return '图鉴还是空的';
+      await exportCollection(cars);
+      return null;
+    });
+
+  const clearAll = () =>
+    run(async () => {
+      const count = (await listCars()).length;
+      if (!count) return '图鉴还是空的';
+      if (!(await confirmClear(count))) return null;
+      await deleteAll();
+      return '图鉴已清空';
+    });
+
+  return (
+    <Card>
+      <SectionLabel>图鉴数据</SectionLabel>
+      <Text style={styles.muted}>导出成一个带照片的网页文件，每款车一张，用浏览器就能打开。导出的文件不能导回 app。</Text>
+      <View style={[styles.keyRight, { marginTop: Spacing.md }]}>
+        <SmallButton label={busy ? '处理中…' : '导出图鉴'} disabled={busy} onPress={exportAll} />
+        <SmallButton label="清空图鉴" disabled={busy} onPress={clearAll} />
+      </View>
+      {message && (
+        <Text style={[styles.muted, { marginTop: Spacing.sm }, message.failed && { color: Colors.danger }]}>
+          {message.text}
+        </Text>
+      )}
+    </Card>
+  );
+}
+
+function confirmClear(count: number): Promise<boolean> {
+  const title = '清空图鉴？';
+  const message = `${count} 款车的扫描记录和照片都会删除，不能恢复。`;
+  if (Platform.OS === 'web') return Promise.resolve(window.confirm(`${title}\n${message}`));
+  return new Promise((resolve) =>
+    Alert.alert(
+      title,
+      message,
+      [
+        { text: '取消', style: 'cancel', onPress: () => resolve(false) },
+        { text: '清空', style: 'destructive', onPress: () => resolve(true) },
+      ],
+      { cancelable: true, onDismiss: () => resolve(false) },
+    ),
   );
 }
 

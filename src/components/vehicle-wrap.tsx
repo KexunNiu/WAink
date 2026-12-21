@@ -9,7 +9,7 @@ import Animated, {
   withSequence,
   withTiming,
 } from 'react-native-reanimated';
-import Svg, { Circle, ClipPath, Defs, G, LinearGradient, Path, Stop } from 'react-native-svg';
+import Svg, { Circle, Defs, LinearGradient, Path, RadialGradient, Stop } from 'react-native-svg';
 
 import type { Point } from '@/ai/schema';
 import { Colors, Radius, Spacing } from '@/theme';
@@ -17,16 +17,16 @@ import { Colors, Radius, Spacing } from '@/theme';
 const AnimatedPath = Animated.createAnimatedComponent(Path);
 const AnimatedCircle = Animated.createAnimatedComponent(Circle);
 
-/** 同时在车身上扩散的波纹圈数 */
-const RIPPLES = 3;
-/** 一圈波纹从中心扩到车身边缘用多久 */
-const RIPPLE_MS = 2600;
+/** 刚扫出来时那道波浪从车中心扩散到画面边缘用多久（只播一次） */
+const WAVE_MS = 1700;
 
-/** 第 k 圈波纹此刻的半径和透明度：错开 1/RIPPLES 个周期，越往外越淡，刚冒头时也淡入 */
-function rippleRing(progress: number, k: number, reach: number, maxOpacity: number) {
+/** 波浪此刻的半径和透明度：一开始淡入，扩到最外面时完全消失 */
+function waveState(progress: number, reach: number, maxOpacity: number) {
   'worklet';
-  const t = (progress + k / RIPPLES) % 1;
-  return { r: Math.max(0.1, reach * t), strokeOpacity: maxOpacity * (1 - t) * Math.min(1, t * 6) };
+  return {
+    r: Math.max(0.1, reach * progress),
+    opacity: maxOpacity * Math.min(1, progress * 5) * (1 - progress),
+  };
 }
 
 interface Props {
@@ -44,7 +44,8 @@ interface Props {
 }
 
 /**
- * 包车特效：车外变暗，车身沿轮廓画出一圈淡淡的霓虹光边，波纹从车身中心一圈圈向外扩散到边缘。
+ * 包车特效：车外变暗，车身沿轮廓画出一圈淡淡的霓虹光边。
+ * 刚扫出来时，一道很淡的波浪从车中心向四周扩散一次，然后消失。
  * 轮廓来自 AI（方案 A），所以是近似形状，先平滑再绘制。
  */
 export function VehicleWrap({ outline, imageWidth, imageHeight, width, height, title, subtitle, accent }: Props) {
@@ -59,7 +60,7 @@ export function VehicleWrap({ outline, imageWidth, imageHeight, width, height, t
       y: p.y * scale + offsetY,
     }));
     const smooth = outline.length > 4 ? smoothClosed(screen, 8) : screen;
-    // 波纹的中心和半径：中心取轮廓点的平均，半径到最远的轮廓点为止
+    // 波浪的中心：轮廓点的平均
     let cx = 0;
     let cy = 0;
     for (const p of smooth) {
@@ -68,8 +69,13 @@ export function VehicleWrap({ outline, imageWidth, imageHeight, width, height, t
     }
     cx /= smooth.length;
     cy /= smooth.length;
-    let reach = 1;
-    for (const p of smooth) reach = Math.max(reach, Math.hypot(p.x - cx, p.y - cy));
+    // 波浪一直扩到画面最远的角落
+    const reach = Math.max(
+      Math.hypot(cx, cy),
+      Math.hypot(width - cx, cy),
+      Math.hypot(cx, height - cy),
+      Math.hypot(width - cx, height - cy),
+    );
     return {
       d: toPath(smooth),
       length: perimeter(smooth),
@@ -81,14 +87,14 @@ export function VehicleWrap({ outline, imageWidth, imageHeight, width, height, t
   const draw = useSharedValue(0);
   const flow = useSharedValue(0);
   const pulse = useSharedValue(0);
-  const ripple = useSharedValue(0);
+  const wave = useSharedValue(0);
 
   useEffect(() => {
     if (!geometry) return;
     draw.value = 0;
     flow.value = 0;
     pulse.value = 0;
-    ripple.value = 0;
+    wave.value = 0;
     draw.value = withTiming(1, {
       duration: 900,
       easing: Easing.out(Easing.cubic),
@@ -98,8 +104,8 @@ export function VehicleWrap({ outline, imageWidth, imageHeight, width, height, t
       700,
       withRepeat(withSequence(withTiming(1, { duration: 900 }), withTiming(0.35, { duration: 900 })), -1),
     );
-    ripple.value = withDelay(400, withRepeat(withTiming(1, { duration: RIPPLE_MS, easing: Easing.linear }), -1));
-  }, [geometry, draw, flow, pulse, ripple]);
+    wave.value = withDelay(250, withTiming(1, { duration: WAVE_MS, easing: Easing.out(Easing.quad) }));
+  }, [geometry, draw, flow, pulse, wave]);
 
   const length = geometry?.length ?? 1;
 
@@ -117,20 +123,10 @@ export function VehicleWrap({ outline, imageWidth, imageHeight, width, height, t
   }));
   const dimProps = useAnimatedProps(() => ({ fillOpacity: 0.45 * draw.value }));
 
-  // 波纹：RIPPLES 圈错开相位，半径从 0 扩到车身最远处，越往外越淡（刚冒头时也淡入）
+  // 波浪：一道主浪，后面跟一道更淡的余波（wave.value 要直接写在回调里，动画库才会跟踪）
   const reach = geometry?.center.reach ?? 1;
-  // 注意：ripple.value 要直接写在每个回调里，动画库才会跟踪它
-  const ring0 = useAnimatedProps(() => rippleRing(ripple.value, 0, reach, 0.55));
-  const ring1 = useAnimatedProps(() => rippleRing(ripple.value, 1, reach, 0.55));
-  const ring2 = useAnimatedProps(() => rippleRing(ripple.value, 2, reach, 0.55));
-  const glow0 = useAnimatedProps(() => rippleRing(ripple.value, 0, reach, 0.18));
-  const glow1 = useAnimatedProps(() => rippleRing(ripple.value, 1, reach, 0.18));
-  const glow2 = useAnimatedProps(() => rippleRing(ripple.value, 2, reach, 0.18));
-  const rings = [
-    [ring0, glow0],
-    [ring1, glow1],
-    [ring2, glow2],
-  ];
+  const waveProps = useAnimatedProps(() => waveState(wave.value, reach, 0.9));
+  const echoProps = useAnimatedProps(() => waveState(Math.max(0, wave.value - 0.18) / 0.82, reach * 0.85, 0.45));
 
   if (!geometry) return null;
 
@@ -152,9 +148,15 @@ export function VehicleWrap({ outline, imageWidth, imageHeight, width, height, t
             <Stop offset="0" stopColor={Colors.glowPink} />
             <Stop offset="1" stopColor={Colors.glowCyan} />
           </LinearGradient>
-          <ClipPath id="wrapClip">
-            <Path d={d} />
-          </ClipPath>
+          {/* 波浪是一条柔和的光带：圆心透明，靠外一圈淡淡发光，边缘再淡出 */}
+          <RadialGradient id="waveFill" cx="50%" cy="50%" r="50%">
+            <Stop offset="0" stopColor={Colors.glowLilac} stopOpacity={0} />
+            <Stop offset="0.55" stopColor={Colors.glowPink} stopOpacity={0} />
+            <Stop offset="0.8" stopColor={Colors.glowPink} stopOpacity={0.12} />
+            <Stop offset="0.9" stopColor={Colors.glowLilac} stopOpacity={0.22} />
+            <Stop offset="0.96" stopColor={Colors.glowCyan} stopOpacity={0.14} />
+            <Stop offset="1" stopColor={Colors.glowCyan} stopOpacity={0} />
+          </RadialGradient>
         </Defs>
 
         {/* 车外变暗，让车“跳”出来 */}
@@ -162,31 +164,9 @@ export function VehicleWrap({ outline, imageWidth, imageHeight, width, height, t
         {/* 车身内部渐变微光 */}
         <AnimatedPath d={d} fill="url(#wrapFill)" animatedProps={fillProps} />
 
-        {/* 从车身中心向外扩散的波纹，只在车身范围内显示 */}
-        <G clipPath="url(#wrapClip)">
-          {rings.map(([line, glow], k) => (
-            <G key={k}>
-              <AnimatedCircle
-                cx={center.x}
-                cy={center.y}
-                r={0.1}
-                fill="none"
-                stroke="url(#wrapStroke)"
-                strokeWidth={10}
-                animatedProps={glow}
-              />
-              <AnimatedCircle
-                cx={center.x}
-                cy={center.y}
-                r={0.1}
-                fill="none"
-                stroke="url(#wrapStroke)"
-                strokeWidth={2}
-                animatedProps={line}
-              />
-            </G>
-          ))}
-        </G>
+        {/* 刚扫出来时从车中心向四周扩散一次的波浪 */}
+        <AnimatedCircle cx={center.x} cy={center.y} r={0.1} fill="url(#waveFill)" animatedProps={echoProps} />
+        <AnimatedCircle cx={center.x} cy={center.y} r={0.1} fill="url(#waveFill)" animatedProps={waveProps} />
 
         {/* 三层描边模拟霓虹光晕：外层宽而淡，内层细而亮 */}
         <AnimatedPath

@@ -48,6 +48,11 @@ export function prepareFeedback() {
   }
 }
 
+/** 按住到位、进入瞄准时轻震一下，没有音效 */
+export function aimFeedback() {
+  if (isFeedbackOn('haptics') && Platform.OS !== 'web') Haptics.selectionAsync().catch(() => {});
+}
+
 /** 音效和震动都是锦上添花，出错就算了 */
 export function feedback(event: FeedbackEvent) {
   if (isFeedbackOn('haptics') && Platform.OS !== 'web') EVENTS[event].haptic().catch(() => {});

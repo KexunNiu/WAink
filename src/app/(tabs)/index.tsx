@@ -29,7 +29,7 @@ import { VehicleCard } from '@/components/vehicle-card';
 import { VehicleWrap } from '@/components/vehicle-wrap';
 import { ZoomSlider } from '@/components/zoom-slider';
 import { correctScan, countToday, savePrice, saveScan } from '@/db/collection';
-import { feedback, prepareFeedback } from '@/feedback';
+import { aimFeedback, feedback, prepareFeedback } from '@/feedback';
 import { carName, formatMoney, rarityFor, rollAccess, type Access } from '@/game/stats';
 import { priceFor, type PriceQuote } from '@/pricing';
 import { compressPhoto, type CompressedPhoto } from '@/scan/capture';
@@ -40,6 +40,8 @@ type Phase = 'idle' | 'scanning' | 'done' | 'error';
 
 // 扫描动画至少播放这么久，识别再快也让动画完整走一遍
 const MIN_SCAN_MS = 1200;
+// 按住这么久才算瞄准，短按不会误拍
+const AIM_DELAY_MS = 250;
 
 export default function ScanScreen() {
   const [permission, requestPermission] = useCameraPermissions();
@@ -66,6 +68,9 @@ export default function ScanScreen() {
   // 每次扫描 / 重置加一，迟到的查价结果据此丢弃
   const scanId = useRef(0);
   const scanStartedAt = useRef(0);
+  // 按住扫描按钮、正在对准车
+  const [aiming, setAiming] = useState(false);
+  const [showHoldTip, setShowHoldTip] = useState(false);
   const [viewport, setViewport] = useState({ width: 0, height: 0 });
   const [todayCount, setTodayCount] = useState(0);
   const router = useRouter();
@@ -81,12 +86,16 @@ export default function ScanScreen() {
     }, []),
   );
 
-  // 瞄准框轻微呼吸
+  // 瞄准框轻微呼吸，按住时收紧
   const scale = useSharedValue(1);
   useEffect(() => {
     scale.value = withRepeat(withTiming(1.03, { duration: 1200, easing: Easing.inOut(Easing.quad) }), -1, true);
   }, [scale]);
-  const reticleStyle = useAnimatedStyle(() => ({ transform: [{ scale: scale.value }] }));
+  const squeeze = useSharedValue(1);
+  useEffect(() => {
+    squeeze.value = withTiming(aiming ? 0.88 : 1, { duration: 180 });
+  }, [aiming, squeeze]);
+  const reticleStyle = useAnimatedStyle(() => ({ transform: [{ scale: scale.value * squeeze.value }] }));
 
   function handlePinch(e: GestureResponderEvent) {
     const distance = touchDistance(e);
@@ -99,13 +108,26 @@ export default function ScanScreen() {
     setZoom(pinchZoom(pinch.current.zoom, pinch.current.distance, distance));
   }
 
-  async function handleScan() {
-    // 扫描中再按一次是取消；刚按下的瞬间不算，避免连点误触
-    if (phase === 'scanning' && Date.now() - scanStartedAt.current < MIN_SCAN_MS) return;
-    if (phase !== 'idle') {
-      reset();
+  function handleTap() {
+    if (phase === 'idle') {
+      setShowHoldTip(true);
       return;
     }
+    // 扫描中再按一次是取消；刚按下的瞬间不算，避免连点误触
+    if (phase === 'scanning' && Date.now() - scanStartedAt.current < MIN_SCAN_MS) return;
+    reset();
+  }
+
+  function startAiming() {
+    setAiming(true);
+    setShowHoldTip(false);
+    aimFeedback();
+  }
+
+  /** 松手拍照 */
+  async function releaseAim() {
+    if (!aiming) return;
+    setAiming(false);
     if (!cameraRef.current || !cameraReady || !isFocused) return;
 
     const camera = cameraRef.current;
@@ -255,12 +277,16 @@ export default function ScanScreen() {
             {phase === 'idle' && (
               <View style={styles.center} pointerEvents="none">
                 <Animated.View style={[styles.reticle, reticleStyle]}>
-                  <View style={[styles.corner, styles.tl]} />
-                  <View style={[styles.corner, styles.tr]} />
-                  <View style={[styles.corner, styles.bl]} />
-                  <View style={[styles.corner, styles.br]} />
+                  {[styles.tl, styles.tr, styles.bl, styles.br].map((position, i) => (
+                    <View key={i} style={[styles.corner, position, aiming && styles.cornerAiming]} />
+                  ))}
                 </Animated.View>
-                <Text style={styles.hint}>对准一辆车</Text>
+                <Text style={styles.hint}>
+                  WA<Text style={{ color: Colors.primary }}>i</Text>NK it
+                </Text>
+                {(aiming || showHoldTip) && (
+                  <Text style={styles.holdTip}>{aiming ? '对准车，松开扫描' : '按住按钮对准车，松开扫描'}</Text>
+                )}
               </View>
             )}
 
@@ -377,7 +403,13 @@ export default function ScanScreen() {
           <View style={styles.thumb} />
         )}
         <Pressable
-          onPress={handleScan}
+          onPress={handleTap}
+          // 其他状态下按久一点也要当普通点击，所以只在取景时响应长按
+          onLongPress={phase === 'idle' ? startAiming : undefined}
+          delayLongPress={AIM_DELAY_MS}
+          onPressOut={releaseAim}
+          // 对准时手指难免滑开按钮，不算松手
+          pressRetentionOffset={400}
           disabled={!canPress}
           style={({ pressed }) => [
             styles.scanButton,
@@ -386,7 +418,7 @@ export default function ScanScreen() {
             phase === 'scanning' && { borderColor: Colors.sky, shadowColor: Colors.sky },
           ]}
           accessibilityRole="button"
-          accessibilityLabel={phase === 'idle' ? '扫描' : phase === 'scanning' ? '取消扫描' : '继续扫描'}>
+          accessibilityLabel={phase === 'idle' ? '按住对准，松开扫描' : phase === 'scanning' ? '取消扫描' : '继续扫描'}>
           {phase === 'scanning' ? (
             <ActivityIndicator color={Colors.sky} size="large" />
           ) : (
@@ -440,6 +472,7 @@ const styles = StyleSheet.create({
   center: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center' },
   reticle: { width: '75%', aspectRatio: 1.4 },
   corner: { position: 'absolute', width: CORNER, height: CORNER, borderColor: Colors.sky },
+  cornerAiming: { borderColor: Colors.primary },
   tl: { top: 0, left: 0, borderTopWidth: BORDER, borderLeftWidth: BORDER },
   tr: { top: 0, right: 0, borderTopWidth: BORDER, borderRightWidth: BORDER },
   bl: { bottom: 0, left: 0, borderBottomWidth: BORDER, borderLeftWidth: BORDER },
@@ -450,6 +483,7 @@ const styles = StyleSheet.create({
     textShadowColor: '#000',
     textShadowRadius: 6,
   },
+  holdTip: { color: Colors.text, fontSize: 13, marginTop: Spacing.xs, textShadowColor: '#000', textShadowRadius: 6 },
   resultChip: {
     position: 'absolute',
     left: Spacing.lg,

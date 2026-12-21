@@ -18,3 +18,16 @@ export const priceCache = {
   get: (key: string) => localStorage.getItem(`waink.${key}`),
   set: (key: string, value: string) => localStorage.setItem(`waink.${key}`, value),
 };
+
+/** 读写一个 JSON 设置项；没有或内容损坏时返回 null */
+export function readJson<T>(key: string): T | null {
+  try {
+    return JSON.parse(globalThis.localStorage?.getItem(`waink.${key}`) ?? 'null') as T | null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeJson(key: string, value: unknown) {
+  localStorage.setItem(`waink.${key}`, JSON.stringify(value));
+}

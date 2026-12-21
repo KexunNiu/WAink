@@ -5,7 +5,7 @@
 > v0.2：加入多厂商（Anthropic / OpenAI / Gemini / DeepSeek）、API Key 入口、模型切换与弃用模型自动下线。
 
 > 自用的 GTA6 风格 WAiNK 扫车 app。拍一辆真车 → AI 识别 → 弹出游戏风格的车辆卡片 → 收进图鉴。
-> 状态：M1–M5 已写完，M4 / M5 待真机验证；M3.5、M6 未做。价格工具暂时不填 Key，用 AI 估价，入口保留。日期：2026-12-20
+> 状态：M1–M5 和 M3.5 已写完；M4 / M5 待真机验证，OpenAI / Gemini / DeepSeek 还没用真实 Key 调用过；M6 未做。价格工具暂时不填 Key，用 AI 估价，入口保留。日期：2026-12-20
 
 ---
 
@@ -135,15 +135,15 @@
 │ [Anthropic][OpenAI][Gemini][DeepSeek]  ← 厂商切换（没填 Key 的置灰）
 │                                  │
 │ 模型                         ⟳ 刷新│
-│ ● claude-opus-5-5     推荐 · 看图 ✓│
-│ ○ claude-sonnet-5-5        看图 ✓ │
+│ ● claude-opus-5-5             推荐│
+│ ○ claude-sonnet-5-5              │
+│ ○ xxx-new-model  不确定能不能看图   │
 │ ○ xxx-old-model   ⚠ 2027-03-01 停用│
-│ ○ xxx-new-model         未验证看图 │
-│ 模型列表更新于 10 分钟前            │
+│ 列表更新于 2026年12月20日 23:14     │
 └──────────────────────────────────┘
 ```
-- 厂商切换：分段按钮，没配置 Key 的厂商点了会跳到下面的 Key 输入
-- 模型列表：动态拉取（见 7.4），每个模型带标签：推荐 / 看图 ✓ / 未验证看图 / ⚠ 即将停用（带日期）
+- 厂商切换：分段按钮，没配置 Key 的厂商点了会弹出 Key 输入框
+- 模型列表：动态拉取（见 7.4），只显示能看图或不确定的，带标签：推荐 / 不确定能不能看图 / ⚠ 即将停用（带日期）。超过 6 个先收起
 - 已停用（retired）的模型**不显示**；即将停用的显示但标黄，并提示"建议换成 xxx"
 
 **② API Keys**
@@ -155,7 +155,7 @@ DeepSeek    未设置                 [添加]
 ```
 - 点"添加"弹出输入框，支持粘贴；保存后只显示首尾几位
 - "测试"= 拉一次该厂商的模型列表，成功显示 ✓ 和可用视觉模型数量，失败显示原因（Key 无效 / 网络不通 / 额度不足）
-- 每家可选填 **自定义 Base URL**（高级选项，折叠），方便走代理或中转
+- **自定义 Base URL**（走代理或中转）还没做，需要时再加
 
 **③ 二手车价格**
 - MarketCheck Key 的添加 / 测试 / 删除，和注册入口
@@ -213,29 +213,25 @@ DeepSeek    未设置                 [添加]
 type ProviderId = 'anthropic' | 'openai' | 'gemini' | 'deepseek';
 
 interface VisionProvider {
-  id: ProviderId;
-  displayName: string;
-  /** 拉取这个 Key 当前能用的模型（只返回在线的） */
-  listModels(cfg: ProviderConfig): Promise<RemoteModel[]>;
-  /** 识别一张图，返回统一的 RecognitionResult（第 7.2 节） */
-  recognize(image: Base64Jpeg, modelId: string, cfg: ProviderConfig): Promise<RecognitionResult>;
+  /** 这个 Key 现在能用的对话模型，已去掉语音、画图等用途不对的 */
+  listModels(apiKey: string): Promise<RemoteModel[]>;
+  /** 识别一张图。返回的坐标已换算成这张图的像素 */
+  recognize(apiKey: string, model: string, image: InputImage): Promise<RawRecognition>;
 }
-
-interface ProviderConfig { apiKey: string; baseUrl?: string; }
 ```
 
-| 厂商 | 调用方式 | 怎么保证返回固定 JSON | 拉模型列表 |
+| 厂商 | 调用方式 | 怎么保证返回固定 JSON | 坐标 |
 |---|---|---|---|
-| Anthropic | `@anthropic-ai/sdk` | 结构化输出 `output_config.format`（JSON Schema）；开 `fallbacks: "default"`，检查 `stop_reason` | `GET /v1/models`（带 capabilities 字段） |
-| OpenAI | `openai` SDK | Structured Outputs（JSON Schema 严格模式） | `GET /v1/models` |
-| Google Gemini | `@google/genai` | `responseMimeType: application/json` + 响应 schema | `models.list`（带支持的方法列表） |
-| DeepSeek | `openai` SDK，`baseURL` 指向 DeepSeek（兼容 OpenAI 格式） | JSON 模式 + 提示词约束 schema | `GET /models` |
+| Anthropic | `@anthropic-ai/sdk` | 结构化输出 `output_config.format`；支持的模型开 `fallbacks: "default"` | 像素 |
+| OpenAI | REST，Responses API | `text.format` JSON Schema 严格模式 | 像素 |
+| Google Gemini | REST，Interactions API（`store: false`，不在 Google 保存请求） | `response_format` 带 schema | 0–1000，换算成像素 |
+| DeepSeek | REST，`/chat/completions` | JSON 模式，schema 写进提示词 | 0–1000，换算成像素 |
 
-- 不管哪家返回，最后都过一遍 **zod 校验**；校验不通过自动重试 1 次，再失败就提示"识别结果异常"
-- 统一超时 30 秒，网络错误重试 1 次
-- 提示词四家共用一份（`src/ai/prompt.ts`），只在格式上按厂商包装
-- **DeepSeek 注意**：DeepSeek 2026 年 8 月才开放看图（V4 Flash 系列），之前的模型发图会报 400。只列出支持看图的模型
-- RN 环境下若某家 SDK 有兼容问题，该适配器退回用 `fetch` 直接调 REST（Anthropic 始终用官方 SDK）
+- 后三家直接用 `fetch` 调 REST：只用到两个接口，不值得多打包三个 SDK
+- 不管哪家返回，最后都过一遍 **zod 校验**；校验不通过自动重试 1 次，再失败就提示"识别结果格式异常"
+- 统一超时 60 秒，网络错误重试 1 次；错误提示里不会出现 Key
+- 提示词四家共用一份（`src/ai/schema.ts` 的 `buildPrompt`），只有坐标说明按厂商不同
+- **DeepSeek 注意**：只有 `deepseek-flash` 能看图，`deepseek-v4-pro` 不能，不会出现在列表里
 
 **默认值**：首次使用默认 Anthropic `claude-opus-5-5`。每家另有一个"推荐模型"（来自模型清单，见 7.4），切换厂商时自动选中该厂商的推荐模型；用户手动选过的会记住。
 
@@ -287,15 +283,10 @@ interface ProviderConfig { apiKey: string; baseUrl?: string; }
 ```json
 {
   "version": "2026-12-20",
+  "recommended": {
+    "anthropic": ["claude-opus-5-5", "claude-sonnet-5-5"]
+  },
   "models": [
-    {
-      "provider": "anthropic",
-      "id": "claude-opus-5-5",
-      "label": "Claude Opus 5.5",
-      "vision": true,
-      "recommended": true,
-      "status": "active"
-    },
     {
       "provider": "gemini",
       "id": "some-old-model",
@@ -307,19 +298,21 @@ interface ProviderConfig { apiKey: string; baseUrl?: string; }
   ]
 }
 ```
+- `recommended`：每家按顺序排，第一个是默认；前面的用不了就试下一个
 - `status`：`active` 正常 / `deprecated` 即将停用（显示黄色警告和日期）/ `retired` 已停用（不显示）
-- app 里**内置一份**，同时启动时从一个远程地址拉最新版（比如你自己 GitHub 仓库里的 raw 文件），拉不到就用内置的
-- 更新方式：看到哪家宣布弃用，改一下远程 `models.json`，所有手机下次启动自动生效，不用重新打包
-- 实时列表里有、清单里没有的新模型：显示出来但标"未验证看图"，用户可以试；识别成功一次后本地标记为可用
+- app 里**内置一份**（`src/ai/models.json`），刷新时从 GitHub 仓库 main 分支拉同一个文件，拉不到就用已有的
+- 更新方式：看到哪家宣布弃用，改 `models.json`、把 `version` 改成当天日期并推送，手机在 24 小时内的下次刷新时生效，不用重新打包
+- 能从接口拿到的不写进清单：Anthropic 接口给看图能力和停用日期，OpenAI 给停用日期，DeepSeek 给看图能力。Gemini 两样都不给，全靠清单
+- 实时列表里有、清单里没有的新模型：显示出来但标"不确定能不能看图"，用户可以试；识别成功一次后本地标记为可用
 
 **刷新时机**
 - app 启动时（距离上次超过 24 小时）
 - 设置页手动点 ⟳
-- 切换厂商时
+- 切换厂商时（距离上次超过 24 小时）
 
 **运行时兜底**
-- 调用报"模型不存在 / 已下线"（404、`model_not_found` 一类）→ 把该模型加进本地黑名单 → 自动切到清单里的 `replacement` 或该厂商推荐模型 → 弹提示"xxx 已下线，已切换到 yyy"，并自动重扫一次
-- 当前选中的模型变成 `deprecated` → 启动时弹一次提示，建议切换，不强制
+- 调用报"模型不存在 / 已下线"（404、`model_not_found` 一类）→ 把该模型加进本地黑名单 → 自动切到清单里的 `replacement` 或该厂商推荐模型 → 自动重扫一次，结果下方提示"xxx 已不可用，换成 yyy"。只换一次，还不行就报错。手动刷新列表会清空黑名单
+- 当前选中的模型变成 `deprecated` → 下次扫描时提示一次，建议切换，不强制
 - 当前选中的模型变成 `retired` 或从实时列表消失 → 自动切换并提示
 
 **官方弃用信息来源**（更新 `models.json` 时查）
@@ -394,11 +387,12 @@ WAink/
 │  │  ├─ registry.ts         # 合并实时列表 + models.json + 本地黑名单
 │  │  ├─ models.json         # 内置模型清单（远程有新版时覆盖）
 │  │  ├─ recognize.ts        # 入口：取当前厂商/模型 → 调用 → 校验 → 兜底切换
-│  │  ├─ prompt.ts           # 四家共用的识别提示词
-│  │  └─ schema.ts           # JSON Schema + zod 校验
-│  ├─ settings/keys.ts       # 各厂商 API Key、Base URL（SecureStore）
+│  │  ├─ models.ts           # 列表合并和选模型的规则
+│  │  ├─ errors.ts           # 四家统一的错误
+│  │  └─ schema.ts           # 共用提示词、JSON Schema、zod 校验
+│  ├─ settings/keys.ts       # 各厂商 API Key（SecureStore）
 │  ├─ pricing/               # 价格工具：marketcheck.ts 请求，lookup.ts 缓存和兜底
-│  ├─ settings/preferences.ts # 地区设置、价格缓存（localStorage，由 expo-sqlite 提供）
+│  ├─ settings/preferences.ts # 地区、厂商和模型选择、缓存（localStorage，由 expo-sqlite 提供）
 │  ├─ game/stats.ts          # 稀有度、上牌费、追踪器、稳定随机
 │  ├─ db/                    # collection.ts 图鉴读写，photos.ts 照片文件
 │  ├─ components/            # VehicleCard、ScanOverlay、StatBar…
@@ -425,6 +419,6 @@ WAink/
 ## 11. 待你确认
 
 1. **价格地区**：默认加拿大（CAD），可在设置里换成美国（USD）。不再提供 `¥`，因为没有中国的数据来源
-2. **远程模型清单放哪**：建议放一个你自己的 GitHub 仓库（raw 文件地址），也可以先只用内置版
+2. **远程模型清单**：用这个仓库里的 `src/ai/models.json`
 3. **iPhone 安装**：没有 Mac 的话 iPhone 只能用 Expo Go 跑（足够自用）；要独立安装包需要 Apple 开发者账号（$99/年）+ EAS 云构建。
 4. **扫描按钮**：点按拍照，还是像游戏里一样"长按瞄准、松开扫描"？

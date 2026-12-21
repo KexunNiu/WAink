@@ -1,7 +1,10 @@
 import { z } from 'zod';
 
+import { AiError } from './errors';
+
 // AI 返回的固定 JSON 结构（DESIGN.md 7.2）。四家厂商共用，最后都过这个 schema。
 // 坐标一律是发送给 AI 的那张图（压缩后）上的像素坐标，原点在左上角。
+// 有的厂商只会给 0-1000 的归一化坐标，由 parseRecognition 换算成像素。
 
 const PointSchema = z.object({ x: z.number(), y: z.number() });
 
@@ -35,10 +38,43 @@ export const RecognitionSchema = z.object({
 export type RawRecognition = z.infer<typeof RecognitionSchema>;
 export type Point = z.infer<typeof PointSchema>;
 
-export function buildPrompt(width: number, height: number): string {
+/** 去掉 $schema 标记的 JSON Schema，给不用 zod 的厂商 */
+export function recognitionJsonSchema(): Record<string, unknown> {
+  const { $schema: _, ...schema } = z.toJSONSchema(RecognitionSchema);
+  return schema;
+}
+
+/** 解析并校验 AI 返回的 JSON 文本。传入图片尺寸表示坐标是 0-1000 归一化的，换算成像素。 */
+export function parseRecognition(text: string, normalizedTo?: { width: number; height: number }): RawRecognition {
+  let value: unknown;
+  try {
+    // 个别模型会包一层 ```json
+    value = JSON.parse(text.trim().replace(/^```(?:json)?\s*|\s*```$/g, ''));
+  } catch {
+    throw new AiError('识别结果格式异常，请重试', 'bad-output');
+  }
+  const result = RecognitionSchema.safeParse(value);
+  if (!result.success) throw new AiError('识别结果格式异常，请重试', 'bad-output');
+  if (!normalizedTo) return result.data;
+
+  const x = (v: number) => (v / 1000) * normalizedTo.width;
+  const y = (v: number) => (v / 1000) * normalizedTo.height;
+  const { box, outline } = result.data;
+  return {
+    ...result.data,
+    box: { x1: x(box.x1), y1: y(box.y1), x2: x(box.x2), y2: y(box.y2) },
+    outline: outline.map((p) => ({ x: x(p.x), y: y(p.y) })),
+  };
+}
+
+export function buildPrompt(width: number, height: number, coordinates: 'pixels' | 'normalized' = 'pixels'): string {
+  const coordinateRule =
+    coordinates === 'pixels'
+      ? `The image is ${width}x${height} pixels. Give every coordinate as absolute pixel positions in this image (origin top-left, x to the right, y down).`
+      : 'Give every coordinate normalized to 0-1000 (origin top-left): x is 0 at the left edge and 1000 at the right edge, y is 0 at the top edge and 1000 at the bottom edge.';
   return `You are the vehicle scanner of a car-collecting game. Look at the photo and identify the main vehicle.
 
-The image is ${width}x${height} pixels. Give every coordinate as absolute pixel positions in this image (origin top-left, x to the right, y down).
+${coordinateRule}
 
 Rules:
 - If several vehicles are visible, describe only the most central and largest one.
@@ -53,6 +89,6 @@ Rules:
 - security_level: integer 1-5 for typical factory anti-theft equipment (economy 1-2, mainstream 2-3, luxury 4, supercar 5).
 - performance: integers 1-10 for speed, acceleration, handling, braking relative to all road cars.
 - is_classic_or_limited: true for classic, collectible or limited-production cars.
-- box: tight bounding box of the vehicle, in pixels.
+- box: tight bounding box of the vehicle.
 - outline: 24 to 40 points tracing the vehicle's visible silhouette clockwise, starting at the top-left of the roof. Follow the body closely: roofline, windshield, hood, bumpers, the bottom of the wheels, the rear. Stay on the vehicle's edge, not the background.`;
 }

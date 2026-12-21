@@ -222,6 +222,7 @@ export default function ScanScreen() {
                   <Text style={styles.resultMeta} numberOfLines={1}>
                     {[raw.year_range, raw.body_type, raw.color].filter(Boolean).join(' · ')}
                   </Text>
+                  {result.notice && <Text style={styles.resultNote}>{result.notice}</Text>}
                   <Pressable style={styles.chipButton} onPress={() => setCardOpen(true)} accessibilityRole="button">
                     <Text style={styles.chipButtonText}>查看车辆卡片</Text>
                   </Pressable>

@@ -1,12 +1,23 @@
-import { useState } from 'react';
+import Ionicons from '@expo/vector-icons/Ionicons';
+import { useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { describeAnthropicError, DEFAULT_ANTHROPIC_MODEL, testAnthropicKey } from '@/ai/anthropic';
+import type { ModelInfo } from '@/ai/models';
 import { PROVIDERS, type ProviderId } from '@/ai/providers';
+import {
+  describeDeprecation,
+  getModelChoice,
+  getProvider,
+  refreshIfStale,
+  refreshModels,
+  setModel,
+  setProvider,
+  type ModelChoice,
+} from '@/ai/registry';
 import { ApiKeyDialog } from '@/components/api-key-dialog';
 import { Card, ScreenHeader, SectionLabel } from '@/components/ui';
-import { CURRENCY_OF, PriceApiError, testMarketKey, type Country } from '@/pricing/marketcheck';
+import { CURRENCY_OF, testMarketKey, type Country } from '@/pricing/marketcheck';
 import { deleteApiKey, maskKey, setApiKey, useApiKeys, type KeyId } from '@/settings/keys';
 import { getRegion, setRegion } from '@/settings/preferences';
 import { Colors, Radius, Spacing, Type } from '@/theme';
@@ -15,39 +26,70 @@ interface KeyEntry {
   id: KeyId;
   label: string;
   keyHint: string;
-  available: boolean;
 }
 
 const MARKETCHECK: KeyEntry = {
   id: 'marketcheck',
   label: 'MarketCheck',
   keyHint: 'mc_live_...',
-  available: true,
 };
 const MARKETCHECK_SIGNUP = 'https://developers.marketcheck.com/sign-up?plan=free';
 const KEY_IDS: readonly KeyId[] = [...PROVIDERS.map((p) => p.id), MARKETCHECK.id];
 const REGIONS: Record<Country, string> = { ca: '加拿大', us: '美国' };
 
+/** 列表很长时先只显示这么多 */
+const MODELS_SHOWN = 6;
+
 type TestState = { status: 'testing' } | { status: 'ok'; message: string } | { status: 'error'; message: string };
 
 export default function SettingsScreen() {
-  const [provider, setProvider] = useState<ProviderId>('anthropic');
+  const [provider, setProviderState] = useState<ProviderId>(getProvider);
+  const [choice, setChoice] = useState<ModelChoice>(() => getModelChoice(provider));
   const [region, setRegionState] = useState<Country>(getRegion);
   const { keys, loaded, reload } = useApiKeys(KEY_IDS);
   const [editing, setEditing] = useState<KeyEntry | null>(null);
   const [tests, setTests] = useState<Partial<Record<KeyId, TestState>>>({});
 
+  const currentKey = keys[provider];
+  // 打开设置页或换厂商时，列表过期就更新
+  useEffect(() => {
+    if (!currentKey) return;
+    let active = true;
+    refreshIfStale(provider, currentKey).then(() => active && setChoice(getModelChoice(provider)));
+    return () => {
+      active = false;
+    };
+  }, [provider, currentKey]);
+
+  function chooseProvider(id: ProviderId) {
+    setProvider(id);
+    setProviderState(id);
+    setChoice(getModelChoice(id));
+    const info = PROVIDERS.find((p) => p.id === id);
+    if (loaded && !keys[id] && info) setEditing(info);
+  }
+
+  function chooseModel(id: string) {
+    setModel(provider, id);
+    setChoice(getModelChoice(provider));
+  }
+
+  /** 测试 Key。对识别厂商来说就是刷新一次模型列表。 */
   async function runTest(id: KeyId, key: string) {
-    if (id !== 'anthropic' && id !== 'marketcheck') return;
     setTests((t) => ({ ...t, [id]: { status: 'testing' } }));
     try {
-      const message =
-        id === 'marketcheck'
-          ? `${REGIONS[region]}在售二手 Toyota ${(await testMarketKey(key, region)).toLocaleString('en-US')} 辆`
-          : `可用模型 ${await testAnthropicKey(key)} 个`;
+      let message: string;
+      if (id === 'marketcheck') {
+        message = `${REGIONS[region]}在售二手 Toyota ${(await testMarketKey(key, region)).toLocaleString('en-US')} 辆`;
+      } else {
+        const next = await refreshModels(id, key);
+        message = `可用模型 ${next.models?.length ?? 0} 个`;
+        // 测试期间可能已经切到别家
+        if (id === getProvider()) setChoice(next);
+      }
       setTests((t) => ({ ...t, [id]: { status: 'ok', message } }));
     } catch (e) {
-      const message = e instanceof PriceApiError ? e.message : describeAnthropicError(e);
+      const message = e instanceof Error ? e.message : String(e);
       setTests((t) => ({ ...t, [id]: { status: 'error', message } }));
     }
   }
@@ -86,15 +128,15 @@ export default function SettingsScreen() {
           <View style={{ flexShrink: 1 }}>
             <Text style={Type.body}>{p.label}</Text>
             <Text style={[styles.muted, styles.keyText]}>
-              {key ? maskKey(key) : p.available ? '未设置' : '将在 M3.5 接入'}
+              {key ? maskKey(key) : '未设置'}
             </Text>
           </View>
           <View style={styles.keyRight}>
-            {key && p.available && <SmallButton label="测试" onPress={() => runTest(p.id, key)} />}
+            {key && <SmallButton label="测试" onPress={() => runTest(p.id, key)} />}
             {key ? (
               <SmallButton label="删除" onPress={() => confirmDelete(p)} />
             ) : (
-              <SmallButton label="添加" disabled={!p.available} onPress={() => setEditing(p)} />
+              <SmallButton label="添加" onPress={() => setEditing(p)} />
             )}
           </View>
         </View>
@@ -102,8 +144,6 @@ export default function SettingsScreen() {
       </View>
     );
   }
-
-  const current = PROVIDERS.find((p) => p.id === provider)!;
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
@@ -117,21 +157,19 @@ export default function SettingsScreen() {
                 key={p.id}
                 label={p.label}
                 active={provider === p.id}
-                dimmed={!p.available}
-                onPress={() => setProvider(p.id)}
+                dimmed={!keys[p.id]}
+                onPress={() => chooseProvider(p.id)}
               />
             ))}
           </View>
-          <View style={styles.modelRow}>
-            <Text style={Type.label}>模型</Text>
-            {!current.available ? (
-              <Text style={styles.muted}>{current.label} 将在 M3.5 接入</Text>
-            ) : keys[current.id] ? (
-              <Text style={[Type.mono, { fontSize: 14 }]}>{DEFAULT_ANTHROPIC_MODEL}（模型切换在 M3.5）</Text>
-            ) : (
-              <Text style={styles.muted}>填入 API Key 后可用</Text>
-            )}
-          </View>
+          <ModelPicker
+            key={provider}
+            choice={choice}
+            hasKey={!!currentKey}
+            refreshing={tests[provider]?.status === 'testing'}
+            onRefresh={() => currentKey && runTest(provider, currentKey)}
+            onSelect={chooseModel}
+          />
         </Card>
 
         <Card>
@@ -177,6 +215,72 @@ export default function SettingsScreen() {
 
       <ApiKeyDialog provider={editing} onCancel={() => setEditing(null)} onSave={handleSave} />
     </SafeAreaView>
+  );
+}
+
+function ModelPicker({
+  choice: { models, selected, updatedAt },
+  hasKey,
+  refreshing,
+  onRefresh,
+  onSelect,
+}: {
+  choice: ModelChoice;
+  hasKey: boolean;
+  refreshing: boolean;
+  onRefresh: () => void;
+  onSelect: (id: string) => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  if (!hasKey) return <Text style={[styles.muted, styles.modelBlock]}>填入 API Key 后可用</Text>;
+
+  const all = models ?? [];
+  // 收起时也要能看到选中的那个
+  const shown = expanded ? all : all.filter((m, i) => i < MODELS_SHOWN || m.id === selected);
+  return (
+    <View style={styles.modelBlock}>
+      <View style={styles.keyRow}>
+        <Text style={Type.label}>模型</Text>
+        <SmallButton label={refreshing ? '刷新中…' : '刷新'} disabled={refreshing} onPress={onRefresh} />
+      </View>
+      {!models && <Text style={styles.muted}>{selected ? `使用 ${selected}，刷新后可以选别的` : '点刷新获取模型列表'}</Text>}
+      {models?.length === 0 && <Text style={styles.muted}>这个 Key 没有能看图的模型</Text>}
+      {shown.map((m) => (
+        <ModelRow key={m.id} model={m} active={m.id === selected} onPress={() => onSelect(m.id)} />
+      ))}
+      {all.length > shown.length && (
+        <Pressable onPress={() => setExpanded(true)} accessibilityRole="button" hitSlop={8}>
+          <Text style={styles.more}>显示全部 {all.length} 个</Text>
+        </Pressable>
+      )}
+      {updatedAt && (
+        <Text style={styles.modelNote}>
+          列表更新于 {new Date(updatedAt).toLocaleString('zh-CN', { dateStyle: 'medium', timeStyle: 'short' })}
+        </Text>
+      )}
+    </View>
+  );
+}
+
+function ModelRow({ model, active, onPress }: { model: ModelInfo; active: boolean; onPress: () => void }) {
+  return (
+    <Pressable
+      style={styles.modelRow}
+      onPress={onPress}
+      accessibilityRole="radio"
+      accessibilityState={{ checked: active }}>
+      <Ionicons
+        name={active ? 'radio-button-on' : 'radio-button-off'}
+        size={20}
+        color={active ? Colors.neonPink : Colors.textMuted}
+      />
+      <View style={{ flex: 1 }}>
+        <Text style={[Type.mono, { fontSize: 14 }]}>{model.id}</Text>
+        {model.deprecated && <Text style={styles.modelWarning}>⚠ {describeDeprecation(model)}</Text>}
+        {!model.visionKnown && <Text style={styles.modelNote}>不确定能不能看图，可以试</Text>}
+      </View>
+      {model.recommended && <Text style={styles.modelTag}>推荐</Text>}
+    </Pressable>
   );
 }
 
@@ -242,7 +346,12 @@ const styles = StyleSheet.create({
   },
   segmentButtonActive: { borderColor: Colors.neonPink, backgroundColor: 'rgba(255, 46, 136, 0.15)' },
   segmentText: { fontWeight: '700', color: Colors.textMuted },
-  modelRow: { marginTop: Spacing.lg, gap: Spacing.xs },
+  modelBlock: { marginTop: Spacing.lg, gap: Spacing.sm },
+  modelRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.md, paddingVertical: Spacing.xs },
+  modelNote: { color: Colors.textMuted, fontSize: 12 },
+  modelWarning: { color: Colors.warning, fontSize: 12, lineHeight: 17 },
+  modelTag: { color: Colors.scanGreen, fontSize: 12, fontWeight: '800' },
+  more: { color: Colors.neonPink, fontSize: 13, fontWeight: '700' },
   muted: { color: Colors.textMuted, fontSize: 14 },
   keyBlock: { paddingVertical: Spacing.md, gap: Spacing.xs },
   keyRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: Spacing.md },
